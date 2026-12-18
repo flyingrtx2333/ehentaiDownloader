@@ -1,4 +1,4 @@
-export type TaskStatus = 'ready' | 'running' | 'completed' | 'failed' | 'cancelled'
+export type TaskStatus = 'running' | 'completed' | 'failed' | 'cancelled'
 
 export interface Task {
   id: string

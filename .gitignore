@@ -30,3 +30,5 @@ desktop/src-tauri/icons/*.png
 desktop/src-tauri/icons/*.icns
 !desktop/src-tauri/icons/icon.icns
 build/
+
+.workbuddy-ai/

@@ -43,13 +43,23 @@ npm install
 npm run tauri dev
 ```
 
-桌面前端按运行系统选择 `desktop/src/windows/` 或 `desktop/src/mac/`。两个界面分别维护，使用共用的 Python 引擎。macOS 界面默认保存到系统“下载”目录。开发时可用 `MANGA_DESK_PYTHON` 指定 Python 解释器；默认优先使用根目录 `.venv`。
+桌面前端按运行系统选择 `desktop/src/windows/` 或 `desktop/src/mac/`，两个入口共用 `desktop/src/DesktopApp.tsx` 与 `desktop/src/styles/base.css`，底层使用同一套 Python 引擎（桌面端以常驻 worker 进程运行）。macOS 界面默认保存到系统“下载”目录。开发时可用 `MANGA_DESK_PYTHON` 指定 Python 解释器；默认优先使用根目录 `.venv`。
 
-如需仅使用旧版 Tk 界面：
+如需仅使用旧版 Tk 界面（已标记为遗留，仅作备用）：
 
 ```bash
 python ui.py
 ```
+
+## 测试
+
+```bash
+python -m unittest discover -s tests        # Python 引擎与协议测试
+cd desktop && npm run build                 # 前端类型检查与构建
+cd desktop/src-tauri && cargo test          # Rust 壳单元测试
+```
+
+推送或提交 PR 时 `.github/workflows/ci.yml` 会自动运行以上三项检查。
 
 ## 发布构建
 

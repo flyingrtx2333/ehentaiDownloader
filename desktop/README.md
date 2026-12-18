@@ -1,6 +1,6 @@
 # Manga Desk desktop workspace
 
-This Tauri + React app has separate Windows (`src/windows/`) and macOS (`src/mac/`) interfaces. They share frontend types in `src/types.ts` and the Python task engine in the repository root. See the [macOS preview](../docs/images/manga-desk-macos.png), captured with sample tasks.
+This Tauri + React app has Windows (`src/windows/`) and macOS (`src/mac/`) entries that wrap the shared interface in `src/DesktopApp.tsx`, layered over `src/styles/base.css`. The Rust shell keeps one long-lived Python worker process (`desktop_api.py worker`) for the session and persists the task snapshot atomically. See the [macOS preview](../docs/images/manga-desk-macos.png), captured with sample tasks.
 
 ## Development
 
@@ -19,7 +19,7 @@ npm install
 npm run tauri dev
 ```
 
-Tauri selects the interface for the host OS. It prefers the repository `.venv`; set `MANGA_DESK_PYTHON` to override the interpreter. The macOS interface defaults to the system Downloads folder. Run `npm run build` to check TypeScript and build the frontend.
+Tauri selects the interface for the host OS. It prefers the repository `.venv`; set `MANGA_DESK_PYTHON` to override the interpreter. The macOS interface defaults to the system Downloads folder. Run `npm run build` to check TypeScript and build the frontend, `python -m unittest discover -s tests` from the repository root for the Python tests, and `cargo test` in `src-tauri/` for the Rust shell.
 
 ## Platform assets and packaging
 

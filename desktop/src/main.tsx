@@ -1,9 +1,8 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import WindowsApp from './windows/App'
-import './windows/styles.css'
 
-const isMac = navigator.platform.toLowerCase().includes('mac')
+const isMac = /Macintosh|Mac OS X/.test(navigator.userAgent)
 const App = React.lazy(() => isMac ? import('./mac/App') : Promise.resolve({ default: WindowsApp }))
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

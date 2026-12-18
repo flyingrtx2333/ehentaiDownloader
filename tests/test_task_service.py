@@ -2,6 +2,7 @@ import tempfile
 import unittest
 import os
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 from task_service import DownloadRequest, PdfRequest, TaskService
@@ -58,3 +59,29 @@ class TaskServiceValidationTests(unittest.TestCase):
             )
         self.assertFalse(result)
         self.assertEqual(events[-1]["error"], "代理端口必须是数字。")
+
+    def test_cancelled_download_emits_cancelled_completion(self):
+        events = []
+        cancel = Event()
+        cancel.set()
+
+        class FakeDownloader:
+            failed_urls = []
+
+            def __init__(self, **_options):
+                self.last_download_dir = None
+
+            def download_manga_from_url(self, _url, **options):
+                options["progress_callback"](10, "page 1", 0, 0, 1)
+                return True
+
+        with tempfile.TemporaryDirectory() as temp_dir, patch("task_service.MangaDownloader", FakeDownloader):
+            result = TaskService(events.append).run_download(
+                DownloadRequest(url="https://example.invalid/s/example/1-1", save_path=temp_dir),
+                task_id="cancel-task", cancel_event=cancel,
+            )
+
+        self.assertFalse(result)
+        self.assertEqual(events[-1]["type"], "completed")
+        self.assertEqual(events[-1]["taskId"], "cancel-task")
+        self.assertEqual(events[-1]["status"], "cancelled")

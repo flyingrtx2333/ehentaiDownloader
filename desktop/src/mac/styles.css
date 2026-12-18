@@ -1,3 +1,5 @@
+@import '../styles/base.css';
+
 :root {
   font-family: -apple-system, BlinkMacSystemFont, 'Noto Sans SC', sans-serif;
   color: #242833;
@@ -29,8 +31,7 @@ button:focus-visible, input:focus-visible { outline-color: #3478d4; }
 .mac-shell .topbar h1,
 .mac-shell .task-main strong,
 .mac-shell .inspect-copy h2,
-.mac-shell .tool-intro h2,
-.mac-shell .empty-state h2 { font-family: inherit; }
+.mac-shell .tool-intro h2 { font-family: inherit; }
 
 .mac-shell .primary-button { background: #3478d4; }
 

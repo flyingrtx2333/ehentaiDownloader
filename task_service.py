@@ -8,9 +8,11 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from threading import Event
 from typing import Callable, Optional
 from uuid import uuid4
 
+from cancellation import TaskCancelled
 from manga_downloader import MangaDownloader
 from pdf_generator import PDFGenerator
 
@@ -44,7 +46,13 @@ class TaskService:
     def _event(self, event_type: str, task_id: str, **payload: object) -> None:
         self.emit({"type": event_type, "taskId": task_id, **payload})
 
-    def run_download(self, request: DownloadRequest, task_id: Optional[str] = None) -> bool:
+    @staticmethod
+    def _check_cancelled(cancel_event: Optional[Event]) -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise TaskCancelled()
+
+    def run_download(self, request: DownloadRequest, task_id: Optional[str] = None,
+                     cancel_event: Optional[Event] = None) -> bool:
         task_id = task_id or str(uuid4())
         if not request.url.strip():
             self._event("completed", task_id, status="failed", error="请先填写下载地址。")
@@ -70,6 +78,7 @@ class TaskService:
 
         def on_progress(progress: float, status: str, success: int = 0,
                         failed: int = 0, total: int = 0) -> None:
+            self._check_cancelled(cancel_event)
             self._event(
                 "progress", task_id, progress=round(progress, 1), status=status,
                 success=success, failed=failed, total=total,
@@ -107,11 +116,15 @@ class TaskService:
                 failedUrls=failures,
             )
             return True
+        except TaskCancelled:
+            self._event("completed", task_id, status="cancelled")
+            return False
         except Exception as exc:  # Boundary for a desktop-process failure.
             self._event("completed", task_id, status="failed", error=str(exc))
             return False
 
-    def run_pdf(self, request: PdfRequest, task_id: Optional[str] = None) -> bool:
+    def run_pdf(self, request: PdfRequest, task_id: Optional[str] = None,
+                cancel_event: Optional[Event] = None) -> bool:
         task_id = task_id or str(uuid4())
         folder = Path(request.folder_path).expanduser()
         self._event("started", task_id, kind="pdf", request=asdict(request))
@@ -122,6 +135,7 @@ class TaskService:
         output_path = folder / f"{request.output_name.strip() or folder.name}.pdf"
 
         def on_progress(progress: float, status: str, *_: object) -> None:
+            self._check_cancelled(cancel_event)
             self._event("progress", task_id, progress=round(progress, 1), status=status)
 
         try:
@@ -135,6 +149,9 @@ class TaskService:
                 error=None if success else "PDF 生成失败。",
             )
             return success
+        except TaskCancelled:
+            self._event("completed", task_id, status="cancelled")
+            return False
         except Exception as exc:
             self._event("completed", task_id, status="failed", error=str(exc))
             return False

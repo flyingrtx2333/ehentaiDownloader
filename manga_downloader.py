@@ -7,14 +7,11 @@ Version: 1.0.0
 """
 
 import re
-from typing import List, Optional, Dict, Tuple
+from typing import Dict, Optional, Tuple
 from pathlib import Path
 
-from PIL import Image
 import requests
 from loguru import logger
-from reportlab.lib.pagesizes import letter
-from reportlab.pdfgen import canvas
 
 
 class MangaDownloader:
@@ -35,7 +32,6 @@ class MangaDownloader:
         }
         self.session = requests.Session()
         self.error_image_data = self._load_error_image()
-        self.title_replace_map = self._get_title_replace_map()
         self.max_page_request_retries = max_page_request_retries
         self.last_download_dir: Optional[Path] = None
         
@@ -48,10 +44,6 @@ class MangaDownloader:
             logger.warning("error.jpg not found, using empty bytes")
             return b''
     
-    def _get_title_replace_map(self) -> Dict[str, str]:
-        """Get title replacement mapping"""
-        return {}
-
     @staticmethod
     def _safe_folder_name(title: str) -> str:
         """Return a Windows-safe directory name without changing the display title."""
@@ -150,10 +142,6 @@ class MangaDownloader:
             # For single page download, set total_pages to 1
             total_pages = 1
         
-        # Reset for actual download
-        current_id = self.parse_url_info(first_url)[2]
-        current_page = self.parse_url_info(first_url)[1]
-        
         while True:
             url = f"https://e-hentai.org/s/{current_id}/{book_id}-{current_page}"
             logger.info(f"Downloading page {current_page} from {url}")
@@ -205,8 +193,6 @@ class MangaDownloader:
                     logger.info(f"Updated total pages to: {total_pages}")
 
             title = self._extract_title(response.text)
-            if title in self.title_replace_map:
-                title = self.title_replace_map[title]
 
             # Use custom folder name if provided
             if custom_folder_name:
@@ -244,7 +230,7 @@ class MangaDownloader:
                         logger.warning(failed_url)
                     
                     # Auto retry logic
-                    if auto_retry and self.failed_urls:
+                    if auto_retry:
                         logger.info(f"Auto retry enabled, retrying {len(self.failed_urls)} failed URLs...")
                         # Clear failed URLs for the retry attempt
                         retry_failed_urls = self.failed_urls.copy()
@@ -254,9 +240,6 @@ class MangaDownloader:
                         for failed_url in retry_failed_urls:
                             try:
                                 logger.info(f"Retrying: {failed_url}")
-                                # Extract page info from failed URL
-                                book_id, page_num, current_id = self.parse_url_info(failed_url)
-                                
                                 # Download single page
                                 single_page_success = self.download_manga_from_url(
                                     failed_url,
@@ -317,13 +300,6 @@ class MangaDownloader:
                     max_num = max(numbers)
                     logger.debug(f"Found total pages using pattern2: {max_num}")
                     return max_num
-            
-            # More specific pattern for the page indicator div
-            pattern3 = r'<div><span>\d+</span>\s*/\s*<span>(\d+)</span></div>'
-            matches3 = re.findall(pattern3, html_content)
-            if matches3:
-                logger.debug(f"Found total pages using pattern3: {matches3[0]}")
-                return int(matches3[0])
             
             logger.debug("No total pages pattern found in HTML")
             return 0
@@ -397,11 +373,3 @@ class MangaDownloader:
             return img_matches[0]
         logger.warning(f"无法找到url：{html_content}")
         return None
-    
-    def _natural_sort_key(self, text: str) -> List[Tuple[int, str]]:
-        """Natural sort key for file names"""
-        def convert(text):
-            return int(text) if text.isdigit() else text.lower()
-        
-        alphanum_key = lambda key: [convert(c) for c in re.split('([0-9]+)', key)]
-        return alphanum_key(text)

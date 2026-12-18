@@ -1,16 +1,29 @@
 use std::{
-    collections::HashMap,
-    fs,
-    io::{BufRead, BufReader},
-    path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::Mutex,
+    collections::HashSet,
+    fs::{self, File},
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{Arc, Mutex},
 };
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-struct TaskManager(Mutex<HashMap<String, Child>>);
+/// One long-lived engine process handles every task in the session.
+struct Worker {
+    child: Child,
+    stdin: ChildStdin,
+}
+
+#[derive(Default)]
+struct AppState {
+    worker: Option<Worker>,
+    active: HashSet<String>,
+    generation: u64,
+}
+
+struct SharedState(Arc<Mutex<AppState>>);
 
 const SESSION_FILE: &str = "session.json";
 
@@ -57,6 +70,109 @@ fn session_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(directory.join(SESSION_FILE))
 }
 
+fn write_session_file(path: &Path, contents: &str) -> Result<(), String> {
+    // Write to a sibling temp file and rename so a crash mid-write cannot
+    // truncate the previous session snapshot.
+    let temp_path = path.with_extension("json.tmp");
+    let mut file = File::create(&temp_path).map_err(|error| format!("无法保存会话记录：{error}"))?;
+    file.write_all(contents.as_bytes()).map_err(|error| format!("无法保存会话记录：{error}"))?;
+    file.sync_all().map_err(|error| format!("无法保存会话记录：{error}"))?;
+    drop(file);
+    fs::rename(&temp_path, path).map_err(|error| format!("无法保存会话记录：{error}"))
+}
+
+fn read_session_file(path: &Path) -> Result<Value, String> {
+    match fs::read_to_string(path) {
+        Ok(contents) => match serde_json::from_str(&contents) {
+            Ok(value) => Ok(value),
+            Err(_) => {
+                // Keep the unreadable snapshot for inspection and start clean
+                // instead of blocking the app or overwriting it with nothing.
+                let backup = path.with_extension("json.bak");
+                let _ = fs::rename(path, &backup);
+                Ok(json!({}))
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
+        Err(error) => Err(format!("无法读取会话记录：{error}")),
+    }
+}
+
+fn spawn_worker(app: &AppHandle, shared: &Arc<Mutex<AppState>>, state: &mut AppState) -> Result<(), String> {
+    let mut command = match locate_engine(app)? {
+        Engine::Frozen(path) => {
+            let mut command = Command::new(path);
+            command.arg("worker");
+            command
+        }
+        Engine::Python { executable, script } => {
+            let mut command = Command::new(executable);
+            command.arg("-X").arg("utf8").arg(script).arg("worker");
+            command
+        }
+    };
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("无法启动 Python 引擎：{error}"))?;
+    let stdin = child.stdin.take().ok_or("无法写入 Python 引擎。")?;
+    let stdout = child.stdout.take().ok_or("无法读取 Python 输出。")?;
+    let stderr = child.stderr.take().ok_or("无法读取 Python 错误输出。")?;
+
+    state.generation += 1;
+    let generation = state.generation;
+    state.worker = Some(Worker { child, stdin });
+
+    let output_app = app.clone();
+    let output_shared = shared.clone();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let event = match serde_json::from_str::<Value>(&line) {
+                Ok(event) => event,
+                Err(_) => json!({"type": "log", "message": line}),
+            };
+            if event.get("type").and_then(Value::as_str) == Some("completed") {
+                if let Some(task_id) = event.get("taskId").and_then(Value::as_str) {
+                    if let Ok(mut guard) = output_shared.lock() {
+                        guard.active.remove(task_id);
+                    }
+                }
+            }
+            let _ = output_app.emit("task-event", event);
+        }
+
+        // stdout closed: the worker exited. Reap the process and fail any
+        // tasks that were still running so the UI never stays stuck.
+        let pending: Vec<String> = match output_shared.lock() {
+            Ok(mut guard) if guard.generation == generation => {
+                if let Some(mut worker) = guard.worker.take() {
+                    let _ = worker.child.wait();
+                }
+                guard.active.drain().collect()
+            }
+            _ => Vec::new(),
+        };
+        for task_id in pending {
+            let _ = output_app.emit("task-event", json!({
+                "type": "completed",
+                "taskId": task_id,
+                "status": "failed",
+                "error": "下载引擎意外退出，请重试任务。"
+            }));
+        }
+    });
+
+    let error_app = app.clone();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            let _ = error_app.emit("task-event", json!({"type": "log", "message": format!("引擎：{line}")}));
+        }
+    });
+    Ok(())
+}
+
 #[tauri::command]
 fn default_download_dir(app: AppHandle) -> Result<String, String> {
     app.path().download_dir()
@@ -66,71 +182,59 @@ fn default_download_dir(app: AppHandle) -> Result<String, String> {
 
 #[tauri::command]
 fn load_session(app: AppHandle) -> Result<Value, String> {
-    let path = session_path(&app)?;
-    match fs::read_to_string(&path) {
-        Ok(contents) => serde_json::from_str(&contents).map_err(|error| format!("会话记录格式无效：{error}")),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
-        Err(error) => Err(format!("无法读取会话记录：{error}")),
-    }
+    read_session_file(&session_path(&app)?)
 }
 
 #[tauri::command]
 fn save_session(app: AppHandle, session: Value) -> Result<(), String> {
     let path = session_path(&app)?;
     let contents = serde_json::to_string_pretty(&session).map_err(|error| error.to_string())?;
-    fs::write(&path, contents).map_err(|error| format!("无法保存会话记录：{error}"))
+    write_session_file(&path, &contents)
 }
 
 #[tauri::command]
-fn start_task(app: AppHandle, manager: State<'_, TaskManager>, action: String, payload: Value) -> Result<(), String> {
+fn start_task(app: AppHandle, state: State<'_, SharedState>, action: String, payload: Value) -> Result<(), String> {
     if action != "download" && action != "pdf" { return Err("未知任务类型。".into()); }
     let task_id = payload.get("task_id").and_then(Value::as_str).ok_or("缺少 task_id。")?.to_owned();
-    let mut command = match locate_engine(&app)? {
-        Engine::Frozen(path) => Command::new(path),
-        Engine::Python { executable, script } => {
-            let mut command = Command::new(executable);
-            command.arg("-X").arg("utf8").arg(script);
-            command
-        }
+
+    let shared = state.0.clone();
+    let mut guard = shared.lock().map_err(|_| "任务管理器不可用。".to_string())?;
+    if guard.worker.is_none() {
+        spawn_worker(&app, &shared, &mut guard)?;
+    }
+
+    let request = json!({"action": action, "task_id": task_id, "payload": payload});
+    let write_result = match guard.worker.as_mut() {
+        Some(worker) => worker.stdin
+            .write_all(format!("{request}\n").as_bytes())
+            .and_then(|_| worker.stdin.flush()),
+        None => return Err("下载引擎未启动。".into()),
     };
-    let mut child = command
-        .arg(&action)
-        .arg(payload.to_string())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("无法启动 Python 引擎：{error}"))?;
-
-    let stdout = child.stdout.take().ok_or("无法读取 Python 输出。")?;
-    let stderr = child.stderr.take().ok_or("无法读取 Python 错误输出。")?;
-    manager.0.lock().map_err(|_| "任务管理器不可用。")?.insert(task_id.clone(), child);
-
-    let output_app = app.clone();
-    let output_task_id = task_id.clone();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            match serde_json::from_str::<Value>(&line) {
-                Ok(event) => { let _ = output_app.emit("task-event", event); }
-                Err(_) => { let _ = output_app.emit("task-event", json!({"type": "log", "taskId": output_task_id, "message": line})); }
-            }
+    if let Err(error) = write_result {
+        // The pipe is broken; drop the dead worker so the next task respawns it.
+        if let Some(mut worker) = guard.worker.take() {
+            let _ = worker.child.kill();
+            let _ = worker.child.wait();
         }
-    });
-
-    let error_app = app.clone();
-    let error_task_id = task_id;
-    std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            let _ = error_app.emit("task-event", json!({"type": "log", "taskId": error_task_id, "message": format!("引擎：{line}")}));
-        }
-    });
+        return Err(format!("无法向下载引擎发送任务：{error}"));
+    }
+    guard.active.insert(task_id);
     Ok(())
 }
 
 #[tauri::command]
-fn cancel_task(manager: State<'_, TaskManager>, task_id: String) -> Result<(), String> {
-    let mut tasks = manager.0.lock().map_err(|_| "任务管理器不可用。")?;
-    let process = tasks.get_mut(&task_id).ok_or("任务不存在或已经结束。")?;
-    process.kill().map_err(|error| format!("无法停止任务：{error}"))
+fn cancel_task(state: State<'_, SharedState>, task_id: String) -> Result<(), String> {
+    let shared = state.0.clone();
+    let mut guard = shared.lock().map_err(|_| "任务管理器不可用。".to_string())?;
+    if !guard.active.contains(&task_id) {
+        return Err("任务不存在或已经结束。".into());
+    }
+    let request = json!({"action": "cancel", "task_id": task_id});
+    let worker = guard.worker.as_mut().ok_or("任务不存在或已经结束。")?;
+    worker.stdin
+        .write_all(format!("{request}\n").as_bytes())
+        .and_then(|_| worker.stdin.flush())
+        .map_err(|error| format!("无法停止任务：{error}"))
 }
 
 #[tauri::command]
@@ -159,7 +263,7 @@ fn open_output(path: String) -> Result<(), String> {
 
 fn main() {
     tauri::Builder::default()
-        .manage(TaskManager(Mutex::new(HashMap::new())))
+        .manage(SharedState(Arc::new(Mutex::new(AppState::default()))))
         .invoke_handler(tauri::generate_handler![
             start_task,
             cancel_task,
@@ -170,4 +274,45 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("启动 Manga Desk 时发生错误");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_file(name: &str) -> PathBuf {
+        let directory = std::env::temp_dir().join(format!("manga-desk-{}-{}", std::process::id(), name));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        directory.join(SESSION_FILE)
+    }
+
+    #[test]
+    fn missing_session_reads_as_empty_object() {
+        let path = temp_file("missing");
+        assert_eq!(read_session_file(&path).unwrap(), json!({}));
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn session_write_is_atomic_and_replaces_previous_snapshot() {
+        let path = temp_file("atomic");
+        write_session_file(&path, "{\"version\":1}").unwrap();
+        write_session_file(&path, "{\"version\":2}").unwrap();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"version\":2}");
+        assert!(!path.with_extension("json.tmp").exists());
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn corrupted_session_is_backed_up_and_reset() {
+        let path = temp_file("corrupt");
+        fs::write(&path, "not json").unwrap();
+
+        assert_eq!(read_session_file(&path).unwrap(), json!({}));
+        assert!(!path.exists());
+        assert_eq!(fs::read_to_string(path.with_extension("json.bak")).unwrap(), "not json");
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
 }

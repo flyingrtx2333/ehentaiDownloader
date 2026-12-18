@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-The Python download and PDF engines live at the repository root: `manga_downloader.py`, `pdf_generator.py`, and the GUI-independent `task_service.py`. `desktop_api.py` connects those services to the desktop app; `ui.py` is the older Tk interface. The frontend has UI entries in `desktop/src/windows/` and `desktop/src/mac/`, with shared types in `desktop/src/types.ts`. The Tauri Rust shell and configuration are in `desktop/src-tauri/`. Python tests are in `tests/`. Screenshots and other documentation assets are in `docs/images/`; desktop static assets are in `desktop/public/`.
+The Python download and PDF engines live at the repository root: `manga_downloader.py`, `pdf_generator.py`, `cancellation.py`, and the GUI-independent `task_service.py`. `desktop_api.py` connects those services to the desktop app as a long-lived `worker` process; `ui.py` is the older Tk interface. The frontend has thin platform entries in `desktop/src/windows/` and `desktop/src/mac/` that wrap the shared `desktop/src/DesktopApp.tsx`, with shared types in `desktop/src/types.ts` and common CSS in `desktop/src/styles/base.css`. The Tauri Rust shell and configuration are in `desktop/src-tauri/`. Python tests are in `tests/`. Screenshots and other documentation assets are in `docs/images/`; desktop static assets are in `desktop/public/`.
 
 ## Build, Test, and Development Commands
 
@@ -14,7 +14,7 @@ Follow the existing style: four-space indentation and `snake_case` for Python fu
 
 ## Testing Guidelines
 
-Python tests use the standard `unittest` framework. Run them from the root with `python -m unittest discover -s tests`. Name files `test_*.py` and methods `test_*`. Add tests for validation, task events, and regressions in service behavior; use temporary directories and avoid live network requests. Run `npm run build` in `desktop/` after frontend changes. There is no stated coverage threshold.
+Python tests use the standard `unittest` framework. Run them from the root with `python -m unittest discover -s tests`. Name files `test_*.py` and methods `test_*`. Add tests for validation, task events, HTML parsing, PDF generation, and the JSON-lines engine protocol; use temporary directories and avoid live network requests. Run `npm run build` in `desktop/` after frontend changes and `cargo test` in `desktop/src-tauri/` after Rust changes. The `CI` workflow runs all three on every push and pull request. There is no stated coverage threshold.
 
 ## Commit & Pull Request Guidelines
 
