@@ -36,11 +36,15 @@ enum Engine {
 fn locate_engine(app: &AppHandle) -> Result<Engine, String> {
     // Release builds ship an isolated PyInstaller engine next to the app;
     // end users do not need Python or a virtual environment installed.
-    if let Ok(resource_dir) = app.path().resource_dir() {
-        let engine_name = if cfg!(target_os = "windows") { "manga-engine.exe" } else { "manga-engine" };
-        let packaged = resource_dir.join("manga-engine").join(engine_name);
-        if packaged.exists() {
-            return Ok(Engine::Frozen(packaged));
+    // Debug builds always run the source engine so stale packaged binaries
+    // left in target/debug cannot shadow the working tree.
+    if !cfg!(debug_assertions) {
+        if let Ok(resource_dir) = app.path().resource_dir() {
+            let engine_name = if cfg!(target_os = "windows") { "manga-engine.exe" } else { "manga-engine" };
+            let packaged = resource_dir.join("manga-engine").join(engine_name);
+            if packaged.exists() {
+                return Ok(Engine::Frozen(packaged));
+            }
         }
     }
 
