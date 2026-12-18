@@ -14,7 +14,8 @@ import requests
 from loguru import logger
 
 from eh_client import (
-    SITE_BASES, base_url_for, extract_image_url, parse_cookie_header, parse_page_links,
+    SITE_BASES, base_url_for, build_proxies, extract_image_url, parse_cookie_header,
+    parse_page_links,
 )
 
 
@@ -35,12 +36,11 @@ class MangaDownloader:
         """
         self.site = site if site in SITE_BASES else "e-hentai"
         self.base_url = base_url_for(self.site)
-        self.proxies = {
-            'http': f'{proxy_host}:{proxy_port}',
-            'https': f'{proxy_host}:{proxy_port}'
-        }
+        self.proxies = build_proxies(proxy_host, proxy_port)
         self.session = requests.Session()
         self.session.proxies = dict(self.proxies)
+        if not self.proxies:
+            self.session.trust_env = False
         cookies = parse_cookie_header(cookie)
         if cookies:
             self.session.cookies.update(cookies)

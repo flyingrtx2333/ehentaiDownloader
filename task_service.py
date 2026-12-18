@@ -74,7 +74,7 @@ class TaskService:
             self._event("completed", task_id, status="failed", error="代理端口必须是数字。")
             return False
         downloader = MangaDownloader(
-            proxy_host=request.proxy_host.strip() or "127.0.0.1",
+            proxy_host=request.proxy_host.strip(),
             proxy_port=proxy_port,
             site=request.site.strip() or "e-hentai",
             cookie=request.cookie,

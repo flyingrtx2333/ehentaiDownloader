@@ -67,6 +67,13 @@ class SiteAndGalleryUrlTests(unittest.TestCase):
         self.assertEqual(ex.session.cookies.get("ipb_member_id"), "7")
         self.assertEqual(MangaDownloader(site="unknown").site, "e-hentai")
 
+    def test_blank_proxy_host_disables_proxy(self):
+        downloader = MangaDownloader(proxy_host="")
+        self.assertEqual(downloader.proxies, {})
+        self.assertFalse(downloader.session.trust_env)
+        proxied = MangaDownloader(proxy_host="127.0.0.1", proxy_port=7890)
+        self.assertEqual(proxied.proxies["https"], "127.0.0.1:7890")
+
     def test_resolve_first_page_url_keeps_reader_url_without_request(self):
         with patch.object(self.downloader.session, "get") as get:
             url = self.downloader._resolve_first_page_url(" https://e-hentai.org/s/abc/999-3 ")

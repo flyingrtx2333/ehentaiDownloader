@@ -25,7 +25,7 @@ class LibraryService:
         except ValueError as exc:
             raise EhError("代理端口必须是数字。") from exc
         return self._client_factory(
-            proxy_host=str(payload.get("proxy_host") or "127.0.0.1").strip() or "127.0.0.1",
+            proxy_host=str(payload.get("proxy_host") or "").strip(),
             proxy_port=proxy_port,
             site=str(payload.get("site") or "e-hentai").strip(),
             cookie=str(payload.get("cookie") or ""),

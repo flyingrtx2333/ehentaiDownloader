@@ -176,6 +176,14 @@ class ClientValidationTests(unittest.TestCase):
         self.assertEqual(client.base_url, "https://exhentai.org")
         self.assertEqual(client.session.cookies.get("igneous"), "token")
 
+    def test_blank_proxy_host_uses_direct_connection(self):
+        direct = EhClient(proxy_host="")
+        self.assertEqual(direct.session.proxies, {})
+        self.assertFalse(direct.session.trust_env)
+        proxied = EhClient(proxy_host="127.0.0.1", proxy_port=7890)
+        self.assertEqual(proxied.session.proxies["https"], "127.0.0.1:7890")
+        self.assertTrue(proxied.session.trust_env)
+
 
 class LibraryServiceTests(unittest.TestCase):
     class FakeClient:
@@ -217,6 +225,19 @@ class LibraryServiceTests(unittest.TestCase):
         })
         self.assertEqual(created[0].calls[0][0], "search")
         self.assertEqual(created[0].calls[0][1]["min_rating"], 4)
+
+    def test_blank_proxy_host_is_forwarded_to_client(self):
+        created = []
+
+        def factory(**options):
+            created.append(options)
+            return self.FakeClient(**options)
+
+        LibraryService(client_factory=factory).handle(
+            "search", {"proxy_host": "", "proxy_port": "7890"},
+        )
+        self.assertEqual(created[0]["proxy_host"], "")
+        self.assertEqual(created[0]["proxy_port"], 7890)
 
     def test_invalid_proxy_port_raises(self):
         service = LibraryService(client_factory=self.FakeClient)

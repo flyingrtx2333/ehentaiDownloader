@@ -54,6 +54,17 @@ def base_url_for(site: str) -> str:
     return SITE_BASES.get((site or "e-hentai").strip(), SITE_BASES["e-hentai"])
 
 
+def build_proxies(proxy_host: str, proxy_port: int) -> dict[str, str]:
+    """Return a requests proxy mapping, or an empty dict for direct access."""
+    host = (proxy_host or "").strip()
+    if not host:
+        return {}
+    return {
+        "http": f"{host}:{proxy_port}",
+        "https": f"{host}:{proxy_port}",
+    }
+
+
 def parse_cookie_header(raw: str) -> dict[str, str]:
     cookies: dict[str, str] = {}
     for part in (raw or "").split(";"):
@@ -333,10 +344,9 @@ class EhClient:
             "cache-control": "no-cache",
         }
         self.session = requests.Session()
-        self.session.proxies = {
-            "http": f"{proxy_host}:{proxy_port}",
-            "https": f"{proxy_host}:{proxy_port}",
-        }
+        self.session.proxies = build_proxies(proxy_host, proxy_port)
+        if not self.session.proxies:
+            self.session.trust_env = False
         cookies = parse_cookie_header(cookie)
         if cookies:
             self.session.cookies.update(cookies)
