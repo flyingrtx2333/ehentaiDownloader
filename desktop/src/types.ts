@@ -31,10 +31,86 @@ export interface BridgeEvent {
   failedUrls?: string[]
 }
 
+export type SiteId = 'e-hentai' | 'ex-hentai'
+
 export interface AppSettings {
   savePath: string
   proxyHost: string
   proxyPort: string
   generatePdf: boolean
   pdfAuthor: string
+  site: SiteId
+  cookie: string
+}
+
+export interface GalleryItem {
+  galleryUrl: string
+  gid: string
+  token: string
+  title: string
+  category: string
+  thumbnail?: string
+  pages: number
+  uploader?: string
+  posted?: string
+  tags?: string[]
+}
+
+export interface GalleryListResult {
+  galleries: GalleryItem[]
+  nextCursor: string | null
+  prevCursor: string | null
+  totalText: string
+}
+
+export interface GalleryTag {
+  namespace: string
+  tag: string
+}
+
+export interface GalleryThumb {
+  index: number
+  url: string
+  filename?: string
+  thumb?: {
+    sprite?: string
+    x?: number
+    y?: number
+    width?: number
+    height?: number
+  }
+}
+
+export interface GalleryDetail {
+  galleryUrl: string
+  gid: string
+  token: string
+  title: string
+  category: string
+  pages: number
+  uploader?: string
+  posted?: string
+  language?: string
+  fileSize?: string
+  favorited?: string
+  rating?: number | null
+  ratingCount?: number
+  tags: GalleryTag[]
+  thumbnails: GalleryThumb[]
+  firstPageUrl?: string | null
+  thumbPages: number
+}
+
+export interface ReaderPageResult {
+  index: number
+  pageUrl: string
+  size: number
+  dataUrl: string
+}
+
+export interface EngineResponse {
+  requestId: string
+  ok: boolean
+  data?: unknown
+  error?: string
 }

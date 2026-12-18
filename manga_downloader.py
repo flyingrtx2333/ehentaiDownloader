@@ -13,24 +13,37 @@ from pathlib import Path
 import requests
 from loguru import logger
 
+from eh_client import (
+    SITE_BASES, base_url_for, extract_image_url, parse_cookie_header, parse_page_links,
+)
+
 
 class MangaDownloader:
     """Main class for downloading manga images and converting to PDF"""
     
     def __init__(self, proxy_host: str = "127.0.0.1", proxy_port: int = 7890,
-                 max_page_request_retries: int = 3):
+                 max_page_request_retries: int = 3, site: str = "e-hentai",
+                 cookie: str = ""):
         """
         Initialize the manga downloader
         
         Args:
             proxy_host: Proxy host address
             proxy_port: Proxy port number
+            site: ``e-hentai`` or ``ex-hentai``
+            cookie: Raw Cookie header used for ex-hentai or logged-in downloads
         """
+        self.site = site if site in SITE_BASES else "e-hentai"
+        self.base_url = base_url_for(self.site)
         self.proxies = {
             'http': f'{proxy_host}:{proxy_port}',
             'https': f'{proxy_host}:{proxy_port}'
         }
         self.session = requests.Session()
+        self.session.proxies = dict(self.proxies)
+        cookies = parse_cookie_header(cookie)
+        if cookies:
+            self.session.cookies.update(cookies)
         self.error_image_data = self._load_error_image()
         self.max_page_request_retries = max_page_request_retries
         self.last_download_dir: Optional[Path] = None
@@ -73,6 +86,25 @@ class MangaDownloader:
         current_page = int(parts[-1].split('-')[1])
         current_id = parts[-2]
         return book_id, current_page, current_id
+
+    def _resolve_first_page_url(self, url: str) -> str:
+        """Accept a /s/ page URL or a /g/ gallery URL and return the first page URL."""
+        url = url.strip()
+        if not re.search(r"/g/\d+/[0-9A-Za-z]+", url):
+            return url
+        try:
+            response = self.session.get(url=url, headers=self._get_headers(), timeout=15)
+        except requests.RequestException as exc:
+            raise ValueError(f"无法打开画廊页面：{exc}") from exc
+        html_text = response.text
+        if "Your IP address has been temporarily banned" in html_text:
+            raise ValueError("当前 IP 被站点临时封禁，请更换代理节点后重试。")
+        if self.site == "ex-hentai" and "sad panda" in html_text.lower():
+            raise ValueError("ex-hentai 拒绝访问：请检查 Cookie（igneous）是否有效。")
+        pages = parse_page_links(html_text)
+        if not pages:
+            raise ValueError("未能从画廊页面解析第一页地址，请确认链接有效且无需登录。")
+        return pages[0]["url"]
     
     def download_manga_from_url(self, first_url: str, custom_folder_name: str = None,
                                progress_callback=None, single_page_only: bool = False,
@@ -94,7 +126,11 @@ class MangaDownloader:
         Returns:
             True if successful, False otherwise
         """
-        book_id, current_page, current_id = self.parse_url_info(first_url)
+        first_url = self._resolve_first_page_url(first_url)
+        try:
+            book_id, current_page, current_id = self.parse_url_info(first_url)
+        except (IndexError, ValueError) as exc:
+            raise ValueError("链接格式无效，请粘贴作品第一页或画廊地址。") from exc
         self.failed_urls = []  # Store failed URLs for retry
         success_count = 0
         failed_count = 0
@@ -112,7 +148,7 @@ class MangaDownloader:
                 progress_callback(0, "Getting total page count...")
             
             try:
-                first_url = f"https://e-hentai.org/s/{current_id}/{book_id}-{current_page}"
+                first_url = f"{self.base_url}/s/{current_id}/{book_id}-{current_page}"
                 response = self.session.get(
                     url=first_url,
                     proxies=self.proxies,
@@ -143,7 +179,7 @@ class MangaDownloader:
             total_pages = 1
         
         while True:
-            url = f"https://e-hentai.org/s/{current_id}/{book_id}-{current_page}"
+            url = f"{self.base_url}/s/{current_id}/{book_id}-{current_page}"
             logger.info(f"Downloading page {current_page} from {url}")
             
             if progress_callback:
@@ -330,11 +366,10 @@ class MangaDownloader:
             raise Exception("Could not find image URL")
         
         try:
-            response = requests.get(
+            response = self.session.get(
                 url=image_url,
-                proxies=self.proxies,
                 headers={
-                    'Referer': 'https://e-hentai.org',
+                    'Referer': self.base_url + '/',
                     **self._get_headers()
                 },
                 timeout=18
@@ -359,17 +394,9 @@ class MangaDownloader:
             raise
     
     def _extract_image_url(self, html_content: str) -> Optional[str]:
-        """Extract image URL from HTML content"""
-        # First try: original logic - look for jads.js pattern
-        matches = re.findall('src="(.*?)"', html_content)
-        for i, match in enumerate(matches):
-            if match.endswith("jads.js") and i + 1 < len(matches):
-                return matches[i + 1]
-        
-        # Second try: look for <img id="img"> pattern
-        img_pattern = r'<img\s+id="img"\s+src="([^"]+)"'
-        img_matches = re.findall(img_pattern, html_content)
-        if img_matches:
-            return img_matches[0]
+        """Extract the full-size image URL from a reader page."""
+        image_url = extract_image_url(html_content)
+        if image_url:
+            return image_url
         logger.warning(f"无法找到url：{html_content}")
         return None

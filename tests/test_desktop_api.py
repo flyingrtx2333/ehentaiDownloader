@@ -98,6 +98,40 @@ class WorkerProtocolTests(unittest.TestCase):
         self.send({"action": "download"})
         self.assertEqual(self.read_event()["error"], "无效请求：缺少 task_id。")
 
+    def test_worker_answers_query_requests_with_request_id(self):
+        self.assertEqual(self.read_event()["type"], "ready")
+
+        self.send({"action": "search", "request_id": "r1",
+                   "payload": {"proxy_port": "not-a-port"}})
+        response = self.read_event()
+        self.assertEqual(response, {"type": "response", "requestId": "r1",
+                                    "ok": False, "error": "代理端口必须是数字。"})
+
+        self.send({"action": "favorites", "request_id": "r2", "payload": {}})
+        response = self.read_event()
+        self.assertEqual(response["requestId"], "r2")
+        self.assertFalse(response["ok"])
+        self.assertIn("Cookie", response["error"])
+
+        self.send({"action": "gallery", "request_id": "r3",
+                   "payload": {"url": "https://example.com/nope"}})
+        response = self.read_event()
+        self.assertEqual(response["requestId"], "r3")
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error"], "画廊地址格式无效。")
+
+    def test_worker_rejects_queries_without_request_id_or_object_payload(self):
+        self.assertEqual(self.read_event()["type"], "ready")
+
+        self.send({"action": "search", "payload": {}})
+        self.assertEqual(self.read_event()["error"], "无效请求：缺少 request_id。")
+
+        self.send({"action": "search", "request_id": "r4", "payload": []})
+        response = self.read_event()
+        self.assertEqual(response["requestId"], "r4")
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error"], "无效请求：payload 必须是对象。")
+
     def test_worker_exits_cleanly_when_stdin_closes(self):
         self.assertEqual(self.read_event()["type"], "ready")
         self.process.stdin.close()

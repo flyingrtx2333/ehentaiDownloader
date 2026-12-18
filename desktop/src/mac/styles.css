@@ -97,3 +97,23 @@ button:focus-visible, input:focus-visible { outline-color: #3478d4; }
   .mac-shell .inline-options > input { width: 100%; }
   .mac-shell .task-row { grid-template-columns: 12px minmax(100px, 1fr) minmax(90px, 125px) 14px; }
 }
+
+.mac-shell .browse-tab.active { background: #3478d4; border-color: #2a6ac1; }
+.mac-shell .chip.active { color: #1754a0; border-color: #a9c4e8; background: #e6effb; }
+.mac-shell .ghost-button { color: #2d65ad; border-color: #d5e0ef; background: #edf3fb; }
+.mac-shell .ghost-button:hover:not(:disabled) { border-color: #a9c4e8; background: #e2edfb; }
+.mac-shell .ghost-button.accent { color: #fff; border-color: #2a6ac1; background: #3478d4; }
+.mac-shell .ghost-button.accent:hover:not(:disabled) { background: #286bc4; border-color: #286bc4; }
+.mac-shell .cat-tag { color: #1754a0; background: #e6effb; }
+.mac-shell .browse-form,
+.mac-shell .modal { border-color: #e3e7ed; background: #fff; }
+.mac-shell .browse-search-line input,
+.mac-shell .browse-form select,
+.mac-shell .settings-form select,
+.mac-shell .settings-form textarea { border-color: #d9e0ea; background: #f8fafd; }
+.mac-shell .browse-search-line input:focus,
+.mac-shell .browse-form select:focus,
+.mac-shell .settings-form select:focus,
+.mac-shell .settings-form textarea:focus { border-color: #3478d4; box-shadow: 0 2px 0 #3478d4; }
+.mac-shell .tag-chip { color: #4a5c75; background: #eef2f7; }
+.mac-shell .browse-error { color: #a44a42; background: #fdf1ef; border-color: #f0cfcb; }

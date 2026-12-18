@@ -16,6 +16,8 @@ import json
 import sys
 import threading
 
+from eh_client import EhError
+from library_service import QUERY_ACTIONS, LibraryService
 from task_service import DownloadRequest, PdfRequest, TaskService
 
 # The Tauri bridge reads and writes UTF-8 JSON on every platform.  Reconfigure
@@ -37,6 +39,7 @@ class Worker:
         self._lock = threading.Lock()
         self._cancel_events: dict[str, threading.Event] = {}
         self._threads: list[threading.Thread] = []
+        self._library = LibraryService()
 
     def emit(self, event: dict) -> None:
         with self._write_lock:
@@ -60,6 +63,31 @@ class Worker:
             with self._lock:
                 self._cancel_events.pop(task_id, None)
 
+    def _run_query(self, action: str, request_id: str, payload: dict) -> None:
+        try:
+            data = self._library.handle(action, payload)
+            self.emit({"type": "response", "requestId": request_id, "ok": True, "data": data})
+        except EhError as exc:
+            self.emit({"type": "response", "requestId": request_id, "ok": False, "error": str(exc)})
+        except Exception as exc:  # Boundary for a query thread failure.
+            self.emit({"type": "response", "requestId": request_id, "ok": False,
+                       "error": f"请求失败：{exc}"})
+
+    def _handle_query(self, action: str, request_id: object, payload: object) -> None:
+        if not isinstance(request_id, str) or not request_id:
+            self.emit({"type": "error", "error": "无效请求：缺少 request_id。"})
+            return
+        if not isinstance(payload, dict):
+            self.emit({"type": "response", "requestId": request_id, "ok": False,
+                       "error": "无效请求：payload 必须是对象。"})
+            return
+        thread = threading.Thread(
+            target=self._run_query, args=(action, request_id, payload), daemon=True,
+        )
+        with self._lock:
+            self._threads = [item for item in self._threads if item.is_alive()] + [thread]
+        thread.start()
+
     def handle(self, line: str) -> None:
         try:
             request = json.loads(line)
@@ -67,6 +95,9 @@ class Worker:
             task_id = request.get("task_id")
         except (json.JSONDecodeError, AttributeError) as exc:
             self.emit({"type": "error", "error": f"无效请求：{exc}"})
+            return
+        if action in QUERY_ACTIONS:
+            self._handle_query(action, request.get("request_id"), request.get("payload"))
             return
         if not isinstance(task_id, str) or not task_id:
             self.emit({"type": "error", "error": "无效请求：缺少 task_id。"})

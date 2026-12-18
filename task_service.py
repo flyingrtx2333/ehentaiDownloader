@@ -28,6 +28,8 @@ class DownloadRequest:
     proxy_port: str = "7890"
     generate_pdf: bool = False
     pdf_author: str = ""
+    site: str = "e-hentai"
+    cookie: str = ""
 
 
 @dataclass(frozen=True)
@@ -74,6 +76,8 @@ class TaskService:
         downloader = MangaDownloader(
             proxy_host=request.proxy_host.strip() or "127.0.0.1",
             proxy_port=proxy_port,
+            site=request.site.strip() or "e-hentai",
+            cookie=request.cookie,
         )
 
         def on_progress(progress: float, status: str, success: int = 0,

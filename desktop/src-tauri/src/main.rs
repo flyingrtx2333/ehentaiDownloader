@@ -20,6 +20,7 @@ struct Worker {
 struct AppState {
     worker: Option<Worker>,
     active: HashSet<String>,
+    pending_requests: HashSet<String>,
     generation: u64,
 }
 
@@ -133,7 +134,17 @@ fn spawn_worker(app: &AppHandle, shared: &Arc<Mutex<AppState>>, state: &mut AppS
                 Ok(event) => event,
                 Err(_) => json!({"type": "log", "message": line}),
             };
-            if event.get("type").and_then(Value::as_str) == Some("completed") {
+            let event_type = event.get("type").and_then(Value::as_str);
+            if event_type == Some("response") {
+                if let Some(request_id) = event.get("requestId").and_then(Value::as_str) {
+                    if let Ok(mut guard) = output_shared.lock() {
+                        guard.pending_requests.remove(request_id);
+                    }
+                }
+                let _ = output_app.emit("engine-response", event);
+                continue;
+            }
+            if event_type == Some("completed") {
                 if let Some(task_id) = event.get("taskId").and_then(Value::as_str) {
                     if let Ok(mut guard) = output_shared.lock() {
                         guard.active.remove(task_id);
@@ -143,23 +154,30 @@ fn spawn_worker(app: &AppHandle, shared: &Arc<Mutex<AppState>>, state: &mut AppS
             let _ = output_app.emit("task-event", event);
         }
 
-        // stdout closed: the worker exited. Reap the process and fail any
-        // tasks that were still running so the UI never stays stuck.
-        let pending: Vec<String> = match output_shared.lock() {
+        // stdout closed: the worker exited. Reap the process, fail any tasks
+        // and queries that were still running so the UI never stays stuck.
+        let (pending_tasks, pending_requests): (Vec<String>, Vec<String>) = match output_shared.lock() {
             Ok(mut guard) if guard.generation == generation => {
                 if let Some(mut worker) = guard.worker.take() {
                     let _ = worker.child.wait();
                 }
-                guard.active.drain().collect()
+                (guard.active.drain().collect(), guard.pending_requests.drain().collect())
             }
-            _ => Vec::new(),
+            _ => (Vec::new(), Vec::new()),
         };
-        for task_id in pending {
+        for task_id in pending_tasks {
             let _ = output_app.emit("task-event", json!({
                 "type": "completed",
                 "taskId": task_id,
                 "status": "failed",
                 "error": "下载引擎意外退出，请重试任务。"
+            }));
+        }
+        for request_id in pending_requests {
+            let _ = output_app.emit("engine-response", json!({
+                "requestId": request_id,
+                "ok": false,
+                "error": "下载引擎意外退出，请重试。"
             }));
         }
     });
@@ -223,6 +241,36 @@ fn start_task(app: AppHandle, state: State<'_, SharedState>, action: String, pay
 }
 
 #[tauri::command]
+fn engine_request(app: AppHandle, state: State<'_, SharedState>, action: String, request_id: String, payload: Value) -> Result<(), String> {
+    if !matches!(action.as_str(), "search" | "favorites" | "gallery" | "reader_page") {
+        return Err("未知请求类型。".into());
+    }
+
+    let shared = state.0.clone();
+    let mut guard = shared.lock().map_err(|_| "任务管理器不可用。".to_string())?;
+    if guard.worker.is_none() {
+        spawn_worker(&app, &shared, &mut guard)?;
+    }
+
+    let request = json!({"action": action, "request_id": request_id, "payload": payload});
+    let write_result = match guard.worker.as_mut() {
+        Some(worker) => worker.stdin
+            .write_all(format!("{request}\n").as_bytes())
+            .and_then(|_| worker.stdin.flush()),
+        None => return Err("下载引擎未启动。".into()),
+    };
+    if let Err(error) = write_result {
+        if let Some(mut worker) = guard.worker.take() {
+            let _ = worker.child.kill();
+            let _ = worker.child.wait();
+        }
+        return Err(format!("无法向下载引擎发送请求：{error}"));
+    }
+    guard.pending_requests.insert(request_id);
+    Ok(())
+}
+
+#[tauri::command]
 fn cancel_task(state: State<'_, SharedState>, task_id: String) -> Result<(), String> {
     let shared = state.0.clone();
     let mut guard = shared.lock().map_err(|_| "任务管理器不可用。".to_string())?;
@@ -267,6 +315,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             start_task,
             cancel_task,
+            engine_request,
             open_output,
             default_download_dir,
             load_session,

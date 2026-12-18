@@ -18,11 +18,13 @@ Windows `v0.2.2` 发布版：
 
 ## 功能
 
-- 粘贴作品第一页地址，创建并查看下载任务。
-- 可指定保存位置、文件夹名称，并在完成后生成 PDF。
+- **搜索与浏览**：按关键词搜索画廊，支持分类筛选、最低评分、游标翻页；可切换 `e-hentai` 与 `ex-hentai` 站点。
+- **画廊详情与阅读器**：查看封面缩略图、页数、评分、标签与上传者，并在应用内全屏阅读原图，支持键盘方向键翻页和跳页。
+- **登录与收藏夹**：在偏好设置中填写站点 Cookie 后，可浏览 0–9 号收藏夹，并访问需要登录的内容。
+- **下载与 PDF**：可粘贴作品第一页地址或画廊地址创建下载任务；可指定保存位置、文件夹名称，并在完成后生成 PDF。
 - 点击已完成任务可在系统文件管理器打开输出文件夹；PDF 会定位到生成文件。
 - 任务状态与最近 200 条活动记录保存在系统应用数据目录的 `session.json`，重启后自动恢复。
-- 下载、PDF 工具、历史记录和偏好设置均在同一桌面界面中完成。
+- 搜索浏览、下载、PDF 工具、历史记录和偏好设置均在同一桌面界面中完成。
 
 ## 从源码运行
 
@@ -43,7 +45,7 @@ npm install
 npm run tauri dev
 ```
 
-桌面前端按运行系统选择 `desktop/src/windows/` 或 `desktop/src/mac/`，两个入口共用 `desktop/src/DesktopApp.tsx` 与 `desktop/src/styles/base.css`，底层使用同一套 Python 引擎（桌面端以常驻 worker 进程运行）。macOS 界面默认保存到系统“下载”目录。开发时可用 `MANGA_DESK_PYTHON` 指定 Python 解释器；默认优先使用根目录 `.venv`。
+桌面前端按运行系统选择 `desktop/src/windows/` 或 `desktop/src/mac/`，两个入口共用 `desktop/src/DesktopApp.tsx` 与 `desktop/src/styles/base.css`，底层使用同一套 Python 引擎（桌面端以常驻 worker 进程运行）。搜索、详情、阅读器与收藏夹由 `eh_client.py` 与 `library_service.py` 提供，通过同一 worker 的 JSON-lines 协议返回结果。macOS 界面默认保存到系统“下载”目录。开发时可用 `MANGA_DESK_PYTHON` 指定 Python 解释器；默认优先使用根目录 `.venv`。
 
 如需仅使用旧版 Tk 界面（已标记为遗留，仅作备用）：
 
@@ -75,3 +77,7 @@ Windows：在 `desktop/` 运行 `npx tauri build --config src-tauri/tauri.window
 ## 代理配置
 
 在桌面应用的“偏好设置”中填写代理主机和端口。默认值为 `127.0.0.1:7890`。
+
+## 站点与 Cookie
+
+偏好设置中可选择 `e-hentai` 或 `ex-hentai`。访问 `ex-hentai` 或浏览收藏夹需要登录：在浏览器登录站点后，从请求头复制整段 `Cookie`（包含 `igneous`、`ipb_member_id`、`ipb_pass_hash` 等字段）粘贴到偏好设置的 Cookie 输入框即可。Cookie 仅保存在本机桌面应用的本地设置中，不会上传到其他位置。
