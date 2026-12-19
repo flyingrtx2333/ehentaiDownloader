@@ -111,7 +111,14 @@ class WorkerProtocolTests(unittest.TestCase):
         response = self.read_event()
         self.assertEqual(response["requestId"], "r2")
         self.assertFalse(response["ok"])
-        self.assertIn("Cookie", response["error"])
+        self.assertIn("登录", response["error"])
+
+        self.send({"action": "login", "request_id": "r5",
+                   "payload": {"cookie": "igneous=abc"}})
+        response = self.read_event()
+        self.assertEqual(response["requestId"], "r5")
+        self.assertFalse(response["ok"])
+        self.assertIn("登录", response["error"])
 
         self.send({"action": "gallery", "request_id": "r3",
                    "payload": {"url": "https://example.com/nope"}})

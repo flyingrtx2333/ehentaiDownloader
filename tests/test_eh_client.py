@@ -1,8 +1,9 @@
 import unittest
 
 from eh_client import (
-    EhClient, EhError, build_search_params, extract_image_url, is_allowed_thumbnail_url,
-    parse_cookie_header, parse_gallery_list, parse_gallery_page, parse_page_links,
+    EhClient, EhError, build_search_params, collect_auth_cookies, extract_image_url,
+    format_cookie_header, is_allowed_thumbnail_url, parse_cookie_header,
+    parse_gallery_list, parse_gallery_page, parse_page_links,
 )
 from library_service import LibraryService
 
@@ -86,6 +87,30 @@ class CookieAndParamTests(unittest.TestCase):
         self.assertEqual(params["f_sto"], "on")
         self.assertEqual(params["f_sh"], "on")
         self.assertEqual(params["advsearch"], "1")
+
+    def test_collect_auth_cookies_prefers_site_domain_and_formats_header(self):
+        from types import SimpleNamespace
+
+        jar = [
+            SimpleNamespace(name="ipb_member_id", value="7", domain=".e-hentai.org"),
+            SimpleNamespace(name="ipb_pass_hash", value="hash", domain=".e-hentai.org"),
+            SimpleNamespace(name="igneous", value="eh", domain=".e-hentai.org"),
+            SimpleNamespace(name="igneous", value="ex", domain=".exhentai.org"),
+            SimpleNamespace(name="other", value="ignored", domain=".e-hentai.org"),
+        ]
+        self.assertEqual(collect_auth_cookies(jar, "exhentai.org"), {
+            "ipb_member_id": "7", "ipb_pass_hash": "hash", "igneous": "ex",
+        })
+        self.assertEqual(collect_auth_cookies(jar, "e-hentai.org")["igneous"], "eh")
+        self.assertEqual(
+            format_cookie_header({"ipb_member_id": "7", "ipb_pass_hash": "h", "igneous": "i"}),
+            "ipb_member_id=7; ipb_pass_hash=h; igneous=i",
+        )
+
+    def test_complete_login_rejects_incomplete_cookies_without_network(self):
+        with self.assertRaises(EhError) as ctx:
+            EhClient().complete_login("igneous=abc")
+        self.assertIn("登录", str(ctx.exception))
 
 
 class ListParserTests(unittest.TestCase):
@@ -223,6 +248,10 @@ class LibraryServiceTests(unittest.TestCase):
             self.calls.append(("thumbnail", url))
             return {"url": url, "mime": "image/webp", "content": b"RIFF\x00\x00\x00\x00WEBP"}
 
+        def complete_login(self):
+            self.calls.append(("complete_login", {}))
+            return {"cookie": "ipb_member_id=7; ipb_pass_hash=h; igneous=i", "site": self.options["site"]}
+
     def test_popular_action_forwards_connection_options(self):
         created = []
 
@@ -339,6 +368,31 @@ class LibraryServiceTests(unittest.TestCase):
         service = LibraryService(client_factory=self.FakeClient)
         with self.assertRaises(EhError):
             service.handle("search", {"proxy_port": "abc"})
+
+    def test_login_forwards_browser_cookies_and_connection_options(self):
+        created = []
+
+        def factory(**options):
+            client = self.FakeClient(**options)
+            created.append(client)
+            return client
+
+        result = LibraryService(client_factory=factory).handle("login", {
+            "cookie": "ipb_member_id=7; ipb_pass_hash=h",
+            "proxy_host": "", "proxy_port": "7890", "site": "ex-hentai",
+        })
+        self.assertEqual(created[0].options, {
+            "proxy_host": "", "proxy_port": 7890, "site": "ex-hentai",
+            "cookie": "ipb_member_id=7; ipb_pass_hash=h",
+        })
+        self.assertEqual(created[0].calls[0][0], "complete_login")
+        self.assertEqual(result["site"], "ex-hentai")
+
+    def test_login_requires_browser_cookie(self):
+        service = LibraryService(client_factory=self.FakeClient)
+        with self.assertRaises(EhError) as ctx:
+            service.handle("login", {"cookie": "   "})
+        self.assertIn("登录", str(ctx.exception))
 
     def test_unknown_action_raises(self):
         with self.assertRaises(EhError):

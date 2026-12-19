@@ -115,3 +115,9 @@ export interface EngineResponse {
   data?: unknown
   error?: string
 }
+
+export interface LoginEvent {
+  status: 'success' | 'cancelled' | 'error'
+  cookie?: string
+  error?: string
+}

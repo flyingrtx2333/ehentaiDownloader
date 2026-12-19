@@ -78,6 +78,45 @@ def parse_cookie_header(raw: str) -> dict[str, str]:
     return cookies
 
 
+AUTH_COOKIE_NAMES = ("ipb_member_id", "ipb_pass_hash", "igneous")
+SITE_COOKIE_DOMAINS = ("e-hentai.org", "exhentai.org")
+
+
+def collect_auth_cookies(cookies, prefer_domain: str = "") -> dict[str, str]:
+    """Pick the login cookies out of a requests cookie jar or cookie list.
+
+    The same cookie name can exist for several domains after a browser login;
+    prefer values for ``prefer_domain`` (e.g. exhentai.org), then the site's
+    own domains, then domain-less cookies.
+    """
+    picked: dict[str, str] = {}
+    ranks: dict[str, int] = {}
+    prefer = (prefer_domain or "").lower()
+    for cookie in cookies:
+        name = getattr(cookie, "name", "")
+        value = getattr(cookie, "value", "")
+        if name not in AUTH_COOKIE_NAMES or not value:
+            continue
+        domain = (getattr(cookie, "domain", "") or "").lstrip(".").lower()
+        rank = 0
+        if not domain:
+            rank = 1
+        if prefer and (domain == prefer or prefer.endswith(f".{domain}")):
+            rank = 2
+        elif any(domain == item or domain.endswith(f".{item}") for item in SITE_COOKIE_DOMAINS):
+            rank = max(rank, 1)
+        if name not in picked or rank >= ranks[name]:
+            picked[name] = value
+            ranks[name] = rank
+    return picked
+
+
+def format_cookie_header(cookies: dict[str, str]) -> str:
+    return "; ".join(
+        f"{name}={cookies[name]}" for name in AUTH_COOKIE_NAMES if cookies.get(name)
+    )
+
+
 def clean_text(value: str) -> str:
     return unescape(re.sub(r"<[^>]+>", "", value or "")).strip()
 
@@ -369,6 +408,51 @@ class EhClient:
         if cookies:
             self.session.cookies.update(cookies)
 
+    def complete_login(self, raw_cookie: str = "") -> dict[str, Any]:
+        """Validate browser-obtained login cookies and refresh ``igneous``.
+
+        The embedded login window handles the interactive forum login (and any
+        Cloudflare challenge), then hands over the ``ipb_*`` cookies.  This
+        method replays them with the engine's own User-Agent and proxy so the
+        site issues an ``igneous`` cookie that matches subsequent requests.
+        """
+        cookies = parse_cookie_header(raw_cookie)
+        if cookies:
+            self.session.cookies.update(cookies)
+        current = collect_auth_cookies(self.session.cookies)
+        if not current.get("ipb_member_id") or not current.get("ipb_pass_hash"):
+            raise EhError("登录信息不完整，请重新登录。")
+        try:
+            response = self.session.get(
+                "https://e-hentai.org/", headers=self.headers, timeout=20, allow_redirects=True,
+            )
+        except requests.RequestException as exc:
+            raise EhError(f"无法连接站点：{exc}") from exc
+        final_url = response.url or ""
+        text = response.text or ""
+        if (
+            "bounce_login" in final_url
+            or "act=Login" in final_url
+            or "This page requires you to log on" in text
+            or "You must be logged in" in text
+        ):
+            raise EhError("登录状态无效，请重新登录。")
+        if response.status_code >= 400:
+            raise EhError(f"站点返回错误状态码：{response.status_code}")
+        # Ask exhentai for its own igneous cookie as well.  It can be
+        # unreachable in some networks; keep the e-hentai cookies in that case.
+        try:
+            self.session.get(
+                "https://exhentai.org/", headers=self.headers, timeout=10, allow_redirects=True,
+            )
+        except requests.RequestException:
+            pass
+        prefer_domain = urlsplit(self.base_url).hostname or ""
+        picked = collect_auth_cookies(self.session.cookies, prefer_domain)
+        if not picked.get("ipb_member_id") or not picked.get("ipb_pass_hash"):
+            raise EhError("登录状态无效，请重新登录。")
+        return {"cookie": format_cookie_header(picked), "site": self.site}
+
     def _get(self, url: str, timeout: int = 15) -> requests.Response:
         try:
             response = self.session.get(url, headers=self.headers, timeout=timeout, allow_redirects=True)
@@ -376,14 +460,14 @@ class EhClient:
             raise EhError(f"网络请求失败：{exc}") from exc
         final_url = response.url or url
         if "forums.e-hentai.org" in final_url or "act=Login" in final_url or "bounce_login" in final_url:
-            raise EhError("需要登录：请在偏好设置中填写有效的站点 Cookie。")
+            raise EhError("需要登录：请先在偏好设置中登录 E-Hentai 账号。")
         text = response.text
         if "Your IP address has been temporarily banned" in text:
             raise EhError("当前 IP 被站点临时封禁，请更换代理节点后重试。")
         if self.site == "ex-hentai" and "sad panda" in text.lower():
-            raise EhError("ex-hentai 拒绝访问：请检查 Cookie（igneous）是否有效。")
+            raise EhError("ex-hentai 拒绝访问：登录凭证可能已失效，请在偏好设置中重新登录。")
         if "You must be logged in" in text or 'value="Login"' in text or "This page requires you to log on" in text:
-            raise EhError("需要登录：请在偏好设置中填写有效的站点 Cookie。")
+            raise EhError("需要登录：请先在偏好设置中登录 E-Hentai 账号。")
         if response.status_code >= 400:
             raise EhError(f"站点返回错误状态码：{response.status_code}")
         return response
@@ -420,7 +504,7 @@ class EhClient:
 
     def favorites(self, favcat: int = 0, cursor: Optional[str] = None) -> dict[str, Any]:
         if not self.session.cookies:
-            raise EhError("浏览收藏夹需要登录：请在偏好设置中填写站点 Cookie。")
+            raise EhError("浏览收藏夹需要登录：请先在偏好设置中登录 E-Hentai 账号。")
         params = {"favcat": str(max(0, min(9, int(favcat)))), "inline_set": "dm_l"}
         if cursor:
             direction, _, token = cursor.partition(":")

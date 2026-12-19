@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 from eh_client import EhClient, EhError
 
-QUERY_ACTIONS = {"popular", "search", "favorites", "gallery", "reader_page", "thumbnail"}
+QUERY_ACTIONS = {"popular", "search", "favorites", "gallery", "reader_page", "thumbnail", "login"}
 
 # One client (and its keep-alive connection pool) per distinct connection
 # profile; bounded so stale cookies or proxies do not accumulate forever.
@@ -51,13 +51,18 @@ class LibraryService:
         self._thumb_writes = 0
         self._thumb_lock = threading.Lock()
 
-    def _client(self, payload: dict[str, Any]) -> EhClient:
+    @staticmethod
+    def _connection(payload: dict[str, Any]) -> tuple[str, int, str]:
         try:
             proxy_port = int(str(payload.get("proxy_port", "7890")).strip() or "7890")
         except ValueError as exc:
             raise EhError("代理端口必须是数字。") from exc
         proxy_host = str(payload.get("proxy_host") or "").strip()
         site = str(payload.get("site") or "e-hentai").strip()
+        return proxy_host, proxy_port, site
+
+    def _client(self, payload: dict[str, Any]) -> EhClient:
+        proxy_host, proxy_port, site = self._connection(payload)
         cookie = str(payload.get("cookie") or "")
         key = (proxy_host, proxy_port, site, cookie)
         with self._clients_lock:
@@ -82,6 +87,17 @@ class LibraryService:
             return int(value)
         except (TypeError, ValueError) as exc:
             raise EhError(f"{label}必须是数字。") from exc
+
+    def login(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Exchange browser login cookies for a refreshed engine cookie header."""
+        raw_cookie = str(payload.get("cookie") or "").strip()
+        if not raw_cookie:
+            raise EhError("缺少登录凭证，请重新登录。")
+        proxy_host, proxy_port, site = self._connection(payload)
+        client = self._client_factory(
+            proxy_host=proxy_host, proxy_port=proxy_port, site=site, cookie=raw_cookie,
+        )
+        return client.complete_login()
 
     def popular(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._client(payload).popular()

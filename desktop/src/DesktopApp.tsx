@@ -1,12 +1,12 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, Compass,
-  Copy, Download, FileOutput, Flame, FolderOpen, Globe, HardDrive, LoaderCircle,
+  Copy, Download, FileOutput, Flame, FolderOpen, Globe, HardDrive, LoaderCircle, LogIn, LogOut,
   Maximize2, Minimize2, Monitor, Moon, Network, PanelLeft, PanelRight,
   Plus, RefreshCw, Search, Settings2, Star, Sun, X,
 } from 'lucide-react'
 import type {
-  AppSettings, BridgeEvent, GalleryDetail, GalleryItem, GalleryListResult,
+  AppSettings, BridgeEvent, GalleryDetail, GalleryItem, GalleryListResult, LoginEvent,
   ReaderPageResult, SiteId, Task,
 } from './types'
 import { restoreTaskTitle } from './taskTitle'
@@ -430,6 +430,9 @@ export default function DesktopApp({
   const [readerFit, setReaderFit] = useState<ReaderFit>('contain')
   const [readerHudVisible, setReaderHudVisible] = useState(true)
   const [jumpValue, setJumpValue] = useState('1')
+  const [loginPending, setLoginPending] = useState(false)
+  const [loginBusy, setLoginBusy] = useState(false)
+  const [loginError, setLoginError] = useState('')
 
   const browseRequest = useRef(0)
   const browseBootstrapped = useRef(false)
@@ -467,6 +470,8 @@ export default function DesktopApp({
     site: settings.site, cookie: settings.cookie,
     proxy_host: effectiveProxyHost, proxy_port: effectiveProxyPort,
   }
+  const connectionRef = useRef(connection)
+  connectionRef.current = connection
 
   useEffect(() => {
     const root = document.documentElement
@@ -586,6 +591,44 @@ export default function DesktopApp({
   }, [detail, detailLoading, reader])
 
   useEffect(() => {
+    if (!nativeRuntime) return
+    let unlisten: (() => void) | undefined
+    let disposed = false
+    void import('@tauri-apps/api/event').then(({ listen }) => listen<LoginEvent>('login-event', (event) => {
+      const payload = event.payload
+      if (payload.status === 'success' && payload.cookie) {
+        void finishLogin(payload.cookie)
+      } else if (payload.status === 'cancelled') {
+        setLoginPending(false)
+        setLoginBusy(false)
+      } else if (payload.status === 'error') {
+        setLoginPending(false)
+        setLoginBusy(false)
+        setLoginError(payload.error || '登录失败，请重试。')
+      }
+    })).then((fn) => {
+      if (disposed) fn()
+      else unlisten = fn
+    })
+    return () => {
+      disposed = true
+      unlisten?.()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nativeRuntime])
+
+  const previousHasCookie = useRef(hasCookie)
+  useEffect(() => {
+    const wasLoggedIn = previousHasCookie.current
+    previousHasCookie.current = hasCookie
+    if (!nativeRuntime || wasLoggedIn || !hasCookie) return
+    if (section === 'browse' && browseTab === 'favorites' && !activeQuery) {
+      void loadBrowse({ tab: 'favorites', q: '', fav: favcat, cursor: null, stack: [null], index: 0 })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasCookie])
+
+  useEffect(() => {
     if (!nativeRuntime || browseBootstrapped.current) return
     browseBootstrapped.current = true
     void loadBrowse({ tab: 'popular', q: '', category: '', rating: '0', cursor: null, stack: [null], index: 0 })
@@ -610,6 +653,81 @@ export default function DesktopApp({
 
   function cycleTheme() {
     setThemeMode((current) => current === 'system' ? 'light' : current === 'light' ? 'dark' : 'system')
+  }
+
+  async function finishLogin(rawCookie: string) {
+    const conn = connectionRef.current
+    setLoginBusy(true)
+    setLoginError('')
+    let finalCookie = rawCookie
+    try {
+      const result = await engineRequest<{ cookie: string }>('login', {
+        site: conn.site, proxy_host: conn.proxy_host, proxy_port: conn.proxy_port, cookie: rawCookie,
+      })
+      if (result && typeof result.cookie === 'string' && result.cookie.trim()) {
+        finalCookie = result.cookie.trim()
+      }
+      setLogs((items) => [...items.slice(-199), '账号登录成功。'])
+    } catch (error) {
+      setLoginError(`已获取登录凭证，但站点校验失败：${errorMessage(error)}`)
+      setLogs((items) => [...items.slice(-199), `登录校验失败：${errorMessage(error)}`])
+    } finally {
+      setSettings((current) => ({ ...current, cookie: finalCookie }))
+      setLoginPending(false)
+      setLoginBusy(false)
+    }
+  }
+
+  async function startLogin() {
+    if (!nativeRuntime) {
+      setLoginError('请在桌面应用中使用账号登录。')
+      return
+    }
+    setLoginError('')
+    setLoginPending(true)
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      await invoke('open_login_window')
+    } catch (error) {
+      setLoginPending(false)
+      setLoginError(errorMessage(error))
+    }
+  }
+
+  async function cancelLogin() {
+    setLoginPending(false)
+    setLoginBusy(false)
+    if (!nativeRuntime) return
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      await invoke('close_login_window')
+    } catch {
+      // The login window may already be closed.
+    }
+  }
+
+  async function logout() {
+    setLoginError('')
+    if (nativeRuntime) {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core')
+        await invoke('clear_login_cookies')
+      } catch {
+        // Clearing the embedded browser cookies is best-effort.
+      }
+    }
+    setSettings((current) => ({ ...current, cookie: '' }))
+    setLogs((items) => [...items.slice(-199), '已退出账号。'])
+    browseRequest.current += 1
+    setBrowseLoading(false)
+    setBrowseInitialized(false)
+    setResults([])
+    setNextCursor(null)
+    setTotalText('')
+    setBrowseError('')
+    setCursors([null])
+    setCursorIndex(0)
+    if (browseTab === 'favorites') setBrowseTab('popular')
   }
 
   async function startTask(task: Task, action: 'download' | 'pdf', payload: object) {
@@ -1095,7 +1213,7 @@ export default function DesktopApp({
               <span className={`conn-dot ${hasCookie ? 'ok' : proxyActive ? 'proxy' : 'neutral'}`} />
               <div className="conn-copy">
                 <strong>{proxyActive ? '代理连接' : '直连模式'}</strong>
-                <span>{hasCookie ? 'Cookie 已配置' : '未配置 Cookie'}</span>
+                <span>{hasCookie ? '已登录账号' : '未登录账号'}</span>
               </div>
               <ChevronRight size={13} className="conn-chevron" />
             </button>
@@ -1284,8 +1402,8 @@ export default function DesktopApp({
               {browseTab === 'favorites' && !activeQuery && !hasCookie && (
                 <div className="inline-banner">
                   <AlertCircle size={15} />
-                  <span>收藏夹需要登录 Cookie 才能访问。</span>
-                  <button type="button" className="text-link-btn" onClick={() => setSection('settings')}>前往偏好设置</button>
+                  <span>登录 E-Hentai 账号后即可查看收藏夹。</span>
+                  <button type="button" className="text-link-btn" onClick={() => void startLogin()}>登录账号</button>
                 </div>
               )}
 
@@ -1341,6 +1459,11 @@ export default function DesktopApp({
                     <span>{browseError}</span>
                   </div>
                   <div className="error-card-actions">
+                    {/登录|Cookie|igneous/i.test(browseError) && (
+                      <button type="button" className="primary-pill-button compact" onClick={() => void startLogin()}>
+                        <LogIn size={13} />登录账号
+                      </button>
+                    )}
                     <button type="button" className="glass-pill-btn compact" onClick={() => setSection('settings')}>
                       检查代理设置
                     </button>
@@ -1381,7 +1504,7 @@ export default function DesktopApp({
                     {activeQuery
                       ? '没有找到匹配的作品'
                       : browseTab === 'favorites'
-                        ? (hasCookie ? '这个收藏夹暂无作品' : '尚未配置 Cookie')
+                        ? (hasCookie ? '这个收藏夹暂无作品' : '尚未登录账号')
                         : browseInitialized
                           ? '暂无内容'
                           : '点击加载首页推荐'}
@@ -1390,18 +1513,18 @@ export default function DesktopApp({
                     {activeQuery
                       ? '试试减少关键词或切换上方分类筛选。'
                       : browseTab === 'favorites' && !hasCookie
-                        ? '请在偏好设置中填写站点 Cookie 后再读取收藏夹。'
+                        ? '登录 E-Hentai 账号后即可读取收藏夹。'
                         : '浏览热门画廊推荐、按分类筛选，或在上方搜索框输入关键词。'}
                   </p>
                   <button
                     type="button"
                     className="primary-pill-button"
                     onClick={() => browseTab === 'favorites' && !hasCookie
-                      ? setSection('settings')
+                      ? void startLogin()
                       : void loadBrowse({ cursor: null, stack: [null], index: 0 })}
                   >
-                    {browseTab === 'favorites' && !hasCookie ? <Settings2 size={15} /> : <RefreshCw size={15} />}
-                    <span>{browseTab === 'favorites' && !hasCookie ? '前往偏好设置' : '加载内容'}</span>
+                    {browseTab === 'favorites' && !hasCookie ? <LogIn size={15} /> : <RefreshCw size={15} />}
+                    <span>{browseTab === 'favorites' && !hasCookie ? '登录账号' : '加载内容'}</span>
                   </button>
                 </div>
               )}
@@ -1790,23 +1913,33 @@ export default function DesktopApp({
                       ))}
                     </div>
                   </div>
-                  <label className="setting-row stacked">
-                    <div className="setting-row-head">
-                      <div className="setting-row-copy">
-                        <strong>站点 Cookie</strong>
-                        <span>ex-hentai 与收藏夹需要登录凭证，仅保存在本机</span>
-                      </div>
-                      <span className={`status-chip ${hasCookie ? 'active' : ''}`}>{hasCookie ? '已配置' : '未配置'}</span>
+                  <div className="setting-row">
+                    <div className="setting-row-copy">
+                      <strong>账号</strong>
+                      <span>{hasCookie ? '已登录，可访问 ex-hentai 与收藏夹' : '登录 E-Hentai 账号后可使用 ex-hentai 与收藏夹'}</span>
                     </div>
-                    <textarea
-                      rows={3}
-                      value={settings.cookie}
-                      onChange={(event) => setSettings({ ...settings, cookie: event.target.value })}
-                      placeholder="igneous=…; ipb_member_id=…; ipb_pass_hash=…"
-                    />
-                  </label>
+                    <div className="setting-row-control">
+                      <span className={`status-chip ${hasCookie ? 'active' : ''}`}>{hasCookie ? '已登录' : '未登录'}</span>
+                      {hasCookie ? (
+                        <button type="button" className="glass-pill-btn compact" onClick={() => void logout()}>
+                          <LogOut size={13} />退出登录
+                        </button>
+                      ) : (
+                        <button type="button" className="primary-pill-button compact" onClick={() => void startLogin()} disabled={loginPending}>
+                          {loginPending ? <LoaderCircle size={13} className="spin" /> : <LogIn size={13} />}
+                          <span>登录账号</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <p className="setting-note"><AlertCircle size={14} />Cookie 仅存于本地应用设置中，不会上传到任何第三方位置。</p>
+                {loginError && (
+                  <div className="inline-banner login-error-banner" role="alert">
+                    <AlertCircle size={15} />
+                    <span>{loginError}</span>
+                  </div>
+                )}
+                <p className="setting-note"><AlertCircle size={14} />登录在应用内窗口中完成，密码不会保存；仅登录凭证保存在本机。</p>
               </div>
             </div>
           )}
@@ -1883,6 +2016,25 @@ export default function DesktopApp({
         </aside>
       )}
     </main>
+
+    {loginPending && (
+      <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="账号登录">
+        <div className="modal login-modal">
+          <div className="login-modal-icon">
+            {loginBusy ? <LoaderCircle size={26} className="spin" /> : <LogIn size={26} />}
+          </div>
+          <h2>{loginBusy ? '正在同步登录状态…' : '请在登录窗口中完成登录'}</h2>
+          <p>
+            {loginBusy
+              ? '正在校验账号并刷新站点凭证，请稍候。'
+              : '在打开的登录窗口中输入 E-Hentai 账号和密码；如出现人机验证，请按页面提示完成。登录成功后窗口会自动关闭。'}
+          </p>
+          <button type="button" className="glass-pill-btn" onClick={() => void cancelLogin()} disabled={loginBusy}>
+            取消登录
+          </button>
+        </div>
+      </div>
+    )}
 
     {/* Cinematic Liquid Glass Gallery Detail Sheet */}
     {(detail || detailLoading) && (

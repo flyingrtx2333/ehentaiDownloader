@@ -100,7 +100,7 @@ class MangaDownloader:
         if "Your IP address has been temporarily banned" in html_text:
             raise ValueError("当前 IP 被站点临时封禁，请更换代理节点后重试。")
         if self.site == "ex-hentai" and "sad panda" in html_text.lower():
-            raise ValueError("ex-hentai 拒绝访问：请检查 Cookie（igneous）是否有效。")
+            raise ValueError("ex-hentai 拒绝访问：登录凭证可能已失效，请在偏好设置中重新登录。")
         pages = parse_page_links(html_text)
         if not pages:
             raise ValueError("未能从画廊页面解析第一页地址，请确认链接有效且无需登录。")

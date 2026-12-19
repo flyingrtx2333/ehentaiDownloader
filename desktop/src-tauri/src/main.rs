@@ -1,16 +1,23 @@
 use std::{
     borrow::Cow,
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs::{self, File},
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    thread,
+    time::Duration,
 };
 
 use serde_json::{json, Value};
 use tauri::http::{Request, Response, StatusCode};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
 
 /// One long-lived engine process handles every task in the session.
 struct Worker {
@@ -29,6 +36,55 @@ struct AppState {
 struct SharedState(Arc<Mutex<AppState>>);
 
 const SESSION_FILE: &str = "session.json";
+const LOGIN_WINDOW_LABEL: &str = "login";
+const LOGIN_START_URL: &str = "https://forums.e-hentai.org/index.php?act=Login&CODE=00";
+const AUTH_COOKIE_NAMES: [&str; 3] = ["ipb_member_id", "ipb_pass_hash", "igneous"];
+
+fn format_cookie_header(cookies: &BTreeMap<String, String>) -> String {
+    AUTH_COOKIE_NAMES
+        .iter()
+        .filter_map(|name| cookies.get(*name).map(|value| format!("{name}={value}")))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Reads the login cookies from the shared webview cookie store, preferring
+/// values scoped to the site domains over other or domain-less entries.
+fn auth_cookies_from(window: &WebviewWindow) -> BTreeMap<String, String> {
+    let mut picked: BTreeMap<String, String> = BTreeMap::new();
+    let mut ranks: BTreeMap<String, u8> = BTreeMap::new();
+    let Ok(cookies) = window.cookies() else {
+        return picked;
+    };
+    for cookie in cookies {
+        let name = cookie.name();
+        if !AUTH_COOKIE_NAMES.contains(&name) || cookie.value().is_empty() {
+            continue;
+        }
+        let domain = cookie
+            .domain()
+            .unwrap_or("")
+            .trim_start_matches('.')
+            .to_ascii_lowercase();
+        let rank = if domain == "e-hentai.org"
+            || domain.ends_with(".e-hentai.org")
+            || domain == "exhentai.org"
+            || domain.ends_with(".exhentai.org")
+        {
+            2
+        } else if domain.is_empty() {
+            1
+        } else {
+            0
+        };
+        let replace = ranks.get(name).map_or(true, |existing| rank >= *existing);
+        if replace {
+            picked.insert(name.to_string(), cookie.value().to_string());
+            ranks.insert(name.to_string(), rank);
+        }
+    }
+    picked
+}
 
 enum Engine {
     Frozen(PathBuf),
@@ -253,7 +309,7 @@ fn start_task(app: AppHandle, state: State<'_, SharedState>, action: String, pay
 
 #[tauri::command]
 fn engine_request(app: AppHandle, state: State<'_, SharedState>, action: String, request_id: String, payload: Value) -> Result<(), String> {
-    if !matches!(action.as_str(), "popular" | "search" | "favorites" | "gallery" | "reader_page" | "thumbnail") {
+    if !matches!(action.as_str(), "popular" | "search" | "favorites" | "gallery" | "reader_page" | "thumbnail" | "login") {
         return Err("未知请求类型。".into());
     }
 
@@ -278,6 +334,82 @@ fn engine_request(app: AppHandle, state: State<'_, SharedState>, action: String,
         return Err(format!("无法向下载引擎发送请求：{error}"));
     }
     guard.pending_requests.insert(request_id);
+    Ok(())
+}
+
+#[tauri::command]
+fn open_login_window(app: AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window(LOGIN_WINDOW_LABEL) {
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+    let url = LOGIN_START_URL
+        .parse()
+        .map_err(|error| format!("登录地址无效：{error}"))?;
+    let window = WebviewWindowBuilder::new(&app, LOGIN_WINDOW_LABEL, WebviewUrl::External(url))
+        .title("登录 E-Hentai 账号")
+        .inner_size(560.0, 780.0)
+        .min_inner_size(420.0, 560.0)
+        .center()
+        .build()
+        .map_err(|error| format!("无法打开登录窗口：{error}"))?;
+
+    let closed = Arc::new(AtomicBool::new(false));
+    let closed_flag = closed.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            closed_flag.store(true, Ordering::SeqCst);
+        }
+    });
+
+    let monitor_app = app.clone();
+    thread::spawn(move || {
+        let mut announced = false;
+        loop {
+            if closed.load(Ordering::SeqCst) {
+                break;
+            }
+            let Some(current) = monitor_app.get_webview_window(LOGIN_WINDOW_LABEL) else {
+                break;
+            };
+            let cookies = auth_cookies_from(&current);
+            if cookies.contains_key("ipb_member_id") && cookies.contains_key("ipb_pass_hash") {
+                let header = format_cookie_header(&cookies);
+                announced = true;
+                let _ = current.close();
+                let _ = monitor_app.emit(
+                    "login-event",
+                    json!({"status": "success", "cookie": header}),
+                );
+                break;
+            }
+            thread::sleep(Duration::from_millis(400));
+        }
+        if !announced {
+            let _ = monitor_app.emit("login-event", json!({"status": "cancelled"}));
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn close_login_window(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(LOGIN_WINDOW_LABEL) {
+        window.close().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn clear_login_cookies(app: AppHandle) -> Result<(), String> {
+    // Reading cookies in a synchronous command deadlocks on Windows WebView2.
+    if let Some(window) = app.get_webview_window("main") {
+        for cookie in window.cookies().unwrap_or_default() {
+            if AUTH_COOKIE_NAMES.contains(&cookie.name()) {
+                let _ = window.delete_cookie(cookie);
+            }
+        }
+    }
     Ok(())
 }
 
@@ -399,6 +531,9 @@ fn main() {
             start_task,
             cancel_task,
             engine_request,
+            open_login_window,
+            close_login_window,
+            clear_login_cookies,
             open_output,
             default_download_dir,
             load_session,
@@ -446,6 +581,21 @@ mod tests {
         assert!(!path.exists());
         assert_eq!(fs::read_to_string(path.with_extension("json.bak")).unwrap(), "not json");
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn cookie_header_formats_auth_cookies_in_stable_order() {
+        let mut cookies = BTreeMap::new();
+        cookies.insert("igneous".to_string(), "token".to_string());
+        cookies.insert("ipb_member_id".to_string(), "7".to_string());
+        cookies.insert("ipb_pass_hash".to_string(), "hash".to_string());
+        assert_eq!(
+            format_cookie_header(&cookies),
+            "ipb_member_id=7; ipb_pass_hash=hash; igneous=token"
+        );
+        cookies.remove("ipb_pass_hash");
+        assert_eq!(format_cookie_header(&cookies), "ipb_member_id=7; igneous=token");
+        assert_eq!(format_cookie_header(&BTreeMap::new()), "");
     }
 
     #[test]
