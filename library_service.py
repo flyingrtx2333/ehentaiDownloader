@@ -6,30 +6,73 @@ returns plain dictionaries ready for JSON serialisation.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import os
+import sys
+import threading
+from pathlib import Path
 from typing import Any, Callable
 
 from eh_client import EhClient, EhError
 
 QUERY_ACTIONS = {"popular", "search", "favorites", "gallery", "reader_page", "thumbnail"}
 
+# One client (and its keep-alive connection pool) per distinct connection
+# profile; bounded so stale cookies or proxies do not accumulate forever.
+CLIENT_CACHE_LIMIT = 8
+THUMB_CACHE_MAX_FILES = 600
+THUMB_PRUNE_EVERY = 40
+
+
+def default_thumb_cache_dir() -> Path:
+    """Return the persistent thumbnail cache directory for this platform."""
+    override = os.environ.get("MANGA_DESK_CACHE_DIR")
+    if override:
+        return Path(override) / "thumbs"
+    if sys.platform == "darwin":
+        base = Path.home() / "Library" / "Caches"
+    elif os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+    else:
+        base = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache"))
+    return base / "MangaDesk" / "thumbs"
+
 
 class LibraryService:
     """Builds a site client from request settings and runs library queries."""
 
-    def __init__(self, client_factory: Callable[..., EhClient] = EhClient):
+    def __init__(self, client_factory: Callable[..., EhClient] = EhClient,
+                 thumb_cache_dir: Path | str | None = None):
         self._client_factory = client_factory
+        self._clients: dict[tuple[str, int, str, str], EhClient] = {}
+        self._clients_lock = threading.Lock()
+        self._thumb_cache_dir = Path(thumb_cache_dir) if thumb_cache_dir else default_thumb_cache_dir()
+        self._thumb_writes = 0
+        self._thumb_lock = threading.Lock()
 
     def _client(self, payload: dict[str, Any]) -> EhClient:
         try:
             proxy_port = int(str(payload.get("proxy_port", "7890")).strip() or "7890")
         except ValueError as exc:
             raise EhError("代理端口必须是数字。") from exc
-        return self._client_factory(
-            proxy_host=str(payload.get("proxy_host") or "").strip(),
-            proxy_port=proxy_port,
-            site=str(payload.get("site") or "e-hentai").strip(),
-            cookie=str(payload.get("cookie") or ""),
-        )
+        proxy_host = str(payload.get("proxy_host") or "").strip()
+        site = str(payload.get("site") or "e-hentai").strip()
+        cookie = str(payload.get("cookie") or "")
+        key = (proxy_host, proxy_port, site, cookie)
+        with self._clients_lock:
+            client = self._clients.get(key)
+            if client is None:
+                client = self._client_factory(
+                    proxy_host=proxy_host,
+                    proxy_port=proxy_port,
+                    site=site,
+                    cookie=cookie,
+                )
+                if len(self._clients) >= CLIENT_CACHE_LIMIT:
+                    self._clients.pop(next(iter(self._clients)))
+                self._clients[key] = client
+            return client
 
     @staticmethod
     def _optional_int(value: Any, label: str) -> int | None:
@@ -76,7 +119,57 @@ class LibraryService:
         )
 
     def thumbnail(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._client(payload).thumbnail(str(payload.get("url") or ""))
+        """Download a thumbnail into the on-disk cache and return its file name.
+
+        The desktop shell serves these files through its ``thumb://`` URI scheme,
+        so image bytes never travel through the JSON-lines protocol.
+        """
+        url = str(payload.get("url") or "").strip()
+        name = f"{hashlib.sha1(url.encode('utf-8')).hexdigest()}.img"
+        cache_file = self._thumb_cache_dir / name
+        try:
+            if cache_file.is_file() and cache_file.stat().st_size > 0:
+                return {"url": url, "file": name}
+        except OSError:
+            pass
+        result = self._client(payload).thumbnail(url)
+        content = result.get("content") if isinstance(result, dict) else None
+        if not isinstance(content, (bytes, bytearray)) or not content:
+            raise EhError("缩略图下载失败。")
+        if not self._store_thumbnail(cache_file, bytes(content)):
+            # Disk unavailable: fall back to the inline data URL transport.
+            encoded = base64.b64encode(bytes(content)).decode("ascii")
+            return {"url": url, "dataUrl": f"data:image/webp;base64,{encoded}"}
+        return {"url": url, "file": name}
+
+    def _store_thumbnail(self, cache_file: Path, content: bytes) -> bool:
+        try:
+            self._thumb_cache_dir.mkdir(parents=True, exist_ok=True)
+            temp_file = cache_file.with_suffix(".tmp")
+            temp_file.write_bytes(content)
+            os.replace(temp_file, cache_file)
+        except OSError:
+            return False
+        with self._thumb_lock:
+            self._thumb_writes += 1
+            prune = self._thumb_writes % THUMB_PRUNE_EVERY == 0
+        if prune:
+            self._prune_thumb_cache()
+        return True
+
+    def _prune_thumb_cache(self) -> None:
+        try:
+            files = [entry for entry in self._thumb_cache_dir.iterdir() if entry.suffix == ".img"]
+            if len(files) <= THUMB_CACHE_MAX_FILES:
+                return
+            files.sort(key=lambda entry: entry.stat().st_mtime)
+            for entry in files[: len(files) - THUMB_CACHE_MAX_FILES]:
+                try:
+                    entry.unlink()
+                except OSError:
+                    continue
+        except OSError:
+            return
 
     def handle(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
         if action not in QUERY_ACTIONS:

@@ -14,6 +14,7 @@ from typing import Any, Optional
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
 import requests
+from requests.adapters import HTTPAdapter
 from loguru import logger
 
 SITE_BASES = {
@@ -356,6 +357,11 @@ class EhClient:
             "cache-control": "no-cache",
         }
         self.session = requests.Session()
+        # Keep-alive connection pool sized for the desktop worker, which fans
+        # out several thumbnail requests at once against the same session.
+        adapter = HTTPAdapter(pool_connections=8, pool_maxsize=16)
+        self.session.mount("https://", adapter)
+        self.session.mount("http://", adapter)
         self.session.proxies = build_proxies(proxy_host, proxy_port)
         if not self.session.proxies:
             self.session.trust_env = False
@@ -493,7 +499,11 @@ class EhClient:
         try:
             response = self.session.get(
                 target,
-                headers={**self.headers, "Referer": self.base_url + "/", "accept": "image/*"},
+                headers={
+                    "User-Agent": USER_AGENT,
+                    "accept": "image/*",
+                    "Referer": self.base_url + "/",
+                },
                 timeout=15,
             )
         except requests.RequestException as exc:
@@ -505,8 +515,8 @@ class EhClient:
         mime = (response.headers.get("Content-Type") or "image/webp").split(";")[0].strip()
         if not mime.startswith("image/"):
             mime = "image/webp"
-        encoded = base64.b64encode(response.content).decode("ascii")
         return {
             "url": target,
-            "dataUrl": f"data:{mime};base64,{encoded}",
+            "mime": mime,
+            "content": response.content,
         }

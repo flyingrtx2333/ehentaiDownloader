@@ -9,6 +9,16 @@ export function isTauri() {
   return '__TAURI_INTERNALS__' in window
 }
 
+// Resolves a cached thumbnail file name to the shell's custom URI scheme
+// (`thumb://localhost/...` on macOS/Linux, `http://thumb.localhost/...` on Windows).
+export function thumbnailUrl(file: string): string {
+  if (!isTauri()) return ''
+  const convert = (window as unknown as { __TAURI_INTERNALS__?: { convertFileSrc?: (path: string, protocol?: string) => string } }).__TAURI_INTERNALS__?.convertFileSrc
+  if (typeof convert === 'function') return convert(file, 'thumb')
+  const encoded = encodeURIComponent(file)
+  return /Windows/i.test(navigator.userAgent) ? `http://thumb.localhost/${encoded}` : `thumb://localhost/${encoded}`
+}
+
 function ensureListener() {
   if (!listenerReady) {
     listenerReady = import('@tauri-apps/api/event').then(({ listen }) =>

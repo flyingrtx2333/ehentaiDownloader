@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::HashSet,
     fs::{self, File},
     io::{BufRead, BufReader, Write},
@@ -8,6 +9,7 @@ use std::{
 };
 
 use serde_json::{json, Value};
+use tauri::http::{Request, Response, StatusCode};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 /// One long-lived engine process handles every task in the session.
@@ -116,6 +118,11 @@ fn spawn_worker(app: &AppHandle, shared: &Arc<Mutex<AppState>>, state: &mut AppS
             command
         }
     };
+    // Thumbnails are cached on disk so restarts do not re-download covers.
+    if let Ok(cache_dir) = app.path().app_cache_dir() {
+        let _ = fs::create_dir_all(&cache_dir);
+        command.env("MANGA_DESK_CACHE_DIR", cache_dir);
+    }
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -313,8 +320,58 @@ fn open_output(path: String) -> Result<(), String> {
     Ok(())
 }
 
+fn sniff_image_mime(bytes: &[u8]) -> &'static str {
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else if bytes.starts_with(&[0xFF, 0xD8]) {
+        "image/jpeg"
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "image/png"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+/// Serves cached thumbnails written by the Python engine (`thumbs/<sha1>.img`).
+fn thumbnail_response(cache_root: &Path, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let not_found = || {
+        Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Cow::Borrowed(&b""[..]))
+            .expect("valid not-found response")
+    };
+    let name = request.uri().path().trim_start_matches('/');
+    let bytes = name.as_bytes();
+    let valid = bytes.len() == 44
+        && name.ends_with(".img")
+        && bytes[..40].iter().all(u8::is_ascii_hexdigit);
+    if !valid {
+        return not_found();
+    }
+    let file = cache_root.join("thumbs").join(name);
+    match fs::read(&file) {
+        Ok(content) if !content.is_empty() => Response::builder()
+            .status(StatusCode::OK)
+            .header("Content-Type", sniff_image_mime(&content))
+            .header("Cache-Control", "max-age=31536000, immutable")
+            .body(Cow::Owned(content))
+            .expect("valid thumbnail response"),
+        _ => not_found(),
+    }
+}
+
 fn main() {
     tauri::Builder::default()
+        .register_uri_scheme_protocol("thumb", |ctx, request| {
+            let root = ctx
+                .app_handle()
+                .path()
+                .app_cache_dir()
+                .unwrap_or_else(|_| std::env::temp_dir());
+            thumbnail_response(&root, &request)
+        })
         .manage(SharedState(Arc::new(Mutex::new(AppState::default()))))
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -389,5 +446,41 @@ mod tests {
         assert!(!path.exists());
         assert_eq!(fs::read_to_string(path.with_extension("json.bak")).unwrap(), "not json");
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn thumbnail_protocol_serves_cached_image() {
+        let dir = std::env::temp_dir().join(format!("manga-desk-thumb-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("thumbs")).unwrap();
+        let name = format!("{}.img", "a".repeat(40));
+        fs::write(dir.join("thumbs").join(&name), b"RIFF\x00\x00\x00\x00WEBPdata").unwrap();
+
+        let request = Request::builder()
+            .uri(format!("thumb://localhost/{name}"))
+            .body(Vec::new())
+            .unwrap();
+        let response = thumbnail_response(&dir, &request);
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["Content-Type"], "image/webp");
+        assert_eq!(response.body().as_ref(), b"RIFF\x00\x00\x00\x00WEBPdata");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn thumbnail_protocol_rejects_invalid_names_and_missing_files() {
+        let dir = std::env::temp_dir().join(format!("manga-desk-thumb-bad-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let missing = format!("{}.img", "b".repeat(40));
+        for uri in [
+            "thumb://localhost/".to_string(),
+            "thumb://localhost/abc.img".to_string(),
+            "thumb://localhost/..%2Fsecret".to_string(),
+            format!("thumb://localhost/{missing}"),
+        ] {
+            let request = Request::builder().uri(uri).body(Vec::new()).unwrap();
+            let response = thumbnail_response(&dir, &request);
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
     }
 }

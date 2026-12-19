@@ -219,6 +219,10 @@ class LibraryServiceTests(unittest.TestCase):
             self.calls.append(("reader_page", kwargs))
             return {"index": kwargs["index"]}
 
+        def thumbnail(self, url):
+            self.calls.append(("thumbnail", url))
+            return {"url": url, "mime": "image/webp", "content": b"RIFF\x00\x00\x00\x00WEBP"}
+
     def test_popular_action_forwards_connection_options(self):
         created = []
 
@@ -265,6 +269,71 @@ class LibraryServiceTests(unittest.TestCase):
         )
         self.assertEqual(created[0]["proxy_host"], "")
         self.assertEqual(created[0]["proxy_port"], 7890)
+
+    def test_reuses_client_for_same_connection_options(self):
+        created = []
+
+        def factory(**options):
+            client = self.FakeClient(**options)
+            created.append(client)
+            return client
+
+        service = LibraryService(client_factory=factory)
+        payload = {
+            "proxy_host": "127.0.0.1", "proxy_port": "7890",
+            "site": "e-hentai", "cookie": "a=b",
+        }
+        service.handle("popular", payload)
+        service.handle("popular", payload)
+        self.assertEqual(len(created), 1)
+        self.assertEqual(len(created[0].calls), 2)
+
+    def test_new_client_when_connection_options_change(self):
+        created = []
+
+        def factory(**options):
+            client = self.FakeClient(**options)
+            created.append(client)
+            return client
+
+        service = LibraryService(client_factory=factory)
+        service.handle("popular", {"proxy_host": "", "proxy_port": "7890"})
+        service.handle("popular", {"proxy_host": "", "proxy_port": "7891"})
+        service.handle("popular", {"proxy_host": "", "proxy_port": "7890"})
+        self.assertEqual(len(created), 2)
+
+    def test_thumbnail_is_cached_on_disk(self):
+        import tempfile
+        from pathlib import Path
+
+        created = []
+
+        def factory(**options):
+            client = self.FakeClient(**options)
+            created.append(client)
+            return client
+
+        with tempfile.TemporaryDirectory() as tmp:
+            service = LibraryService(client_factory=factory, thumb_cache_dir=tmp)
+            payload = {
+                "url": "https://ehgt.org/w/01/a.webp",
+                "proxy_host": "", "proxy_port": "7890",
+            }
+            first = service.handle("thumbnail", payload)
+            second = service.handle("thumbnail", payload)
+            self.assertEqual(first["file"], second["file"])
+            self.assertTrue(first["file"].endswith(".img"))
+            self.assertEqual(
+                (Path(tmp) / first["file"]).read_bytes(), b"RIFF\x00\x00\x00\x00WEBP",
+            )
+            self.assertEqual(len(created), 1)
+            self.assertEqual([call[0] for call in created[0].calls], ["thumbnail"])
+
+            created.clear()
+            fresh = LibraryService(client_factory=factory, thumb_cache_dir=tmp)
+            again = fresh.handle("thumbnail", payload)
+            self.assertEqual(again["file"], first["file"])
+            self.assertEqual(created, [])
 
     def test_invalid_proxy_port_raises(self):
         service = LibraryService(client_factory=self.FakeClient)

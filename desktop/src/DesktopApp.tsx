@@ -10,7 +10,7 @@ import type {
   ReaderPageResult, SiteId, Task,
 } from './types'
 import { restoreTaskTitle } from './taskTitle'
-import { engineRequest, isTauri } from './engine'
+import { engineRequest, isTauri, thumbnailUrl } from './engine'
 import Brand from './Brand'
 
 type DesktopAppProps = {
@@ -93,8 +93,9 @@ function SvgProgressRing({ value, status }: { value: number; status: Task['statu
   )
 }
 
-type ThumbnailResult = { url: string; dataUrl: string }
+type ThumbnailResult = { url: string; file?: string; dataUrl?: string }
 const THUMB_CACHE_LIMIT = 240
+const THUMB_CONCURRENCY = 8
 const thumbCache = new Map<string, string>()
 let activeThumbFetches = 0
 const thumbQueue: Array<() => void> = []
@@ -111,7 +112,7 @@ function enqueueThumbFetch<T>(task: () => Promise<T>): Promise<T> {
           if (next) next()
         })
     }
-    if (activeThumbFetches < 6) run()
+    if (activeThumbFetches < THUMB_CONCURRENCY) run()
     else thumbQueue.push(run)
   })
 }
@@ -122,6 +123,27 @@ function setThumbCache(key: string, dataUrl: string) {
     if (oldest) thumbCache.delete(oldest)
   }
   thumbCache.set(key, dataUrl)
+}
+
+const BROWSE_CACHE_TTL = 5 * 60 * 1000
+const browseCache = new Map<string, { at: number; data: GalleryListResult }>()
+
+function readBrowseCache(key: string): GalleryListResult | null {
+  const entry = browseCache.get(key)
+  if (!entry) return null
+  if (Date.now() - entry.at > BROWSE_CACHE_TTL) {
+    browseCache.delete(key)
+    return null
+  }
+  return entry.data
+}
+
+function writeBrowseCache(key: string, data: GalleryListResult) {
+  if (browseCache.size >= 8) {
+    const oldest = browseCache.keys().next().value
+    if (oldest) browseCache.delete(oldest)
+  }
+  browseCache.set(key, { at: Date.now(), data })
 }
 
 function CoverImage({
@@ -138,6 +160,8 @@ function CoverImage({
   const cacheKey = useProxy && src
     ? `${connection.site}|${connection.proxy_host}:${connection.proxy_port}|${src}`
     : ''
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const [nearViewport, setNearViewport] = useState(() => !useProxy)
   const [resolved, setResolved] = useState<string>(() => {
     if (!src) return ''
     if (useProxy) return thumbCache.get(cacheKey) ?? ''
@@ -148,6 +172,29 @@ function CoverImage({
     return useProxy ? thumbCache.has(cacheKey) : false
   })
   const [failed, setFailed] = useState(false)
+
+  // Only queue covers that are close to the visible area so the first screen
+  // is not stuck behind dozens of off-screen thumbnails.
+  useEffect(() => {
+    if (!useProxy) {
+      setNearViewport(true)
+      return
+    }
+    if (typeof IntersectionObserver === 'undefined') {
+      setNearViewport(true)
+      return
+    }
+    const node = rootRef.current
+    if (!node) return
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setNearViewport(true)
+        observer.disconnect()
+      }
+    }, { rootMargin: '480px 0px' })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [useProxy, src])
 
   useEffect(() => {
     setFailed(false)
@@ -167,14 +214,20 @@ function CoverImage({
       setLoaded(true)
       return
     }
+    if (!nearViewport) {
+      setResolved('')
+      setLoaded(false)
+      return
+    }
     let cancelled = false
     setResolved('')
     setLoaded(false)
     void enqueueThumbFetch(() => engineRequest<ThumbnailResult>('thumbnail', { url: src, ...connection }))
       .then((data) => {
-        if (data?.dataUrl) {
-          setThumbCache(cacheKey, data.dataUrl)
-          if (!cancelled) setResolved(data.dataUrl)
+        const next = data?.file ? thumbnailUrl(data.file) : (data?.dataUrl ?? '')
+        if (next) {
+          setThumbCache(cacheKey, next)
+          if (!cancelled) setResolved(next)
         } else if (!cancelled) {
           setFailed(true)
         }
@@ -184,11 +237,12 @@ function CoverImage({
       })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src, useProxy, cacheKey])
+  }, [src, useProxy, cacheKey, nearViewport])
 
   if (!src || failed) {
     return (
       <div
+        ref={rootRef}
         className="thumb-placeholder"
         title={src ? '封面无法加载：ehgt.org 可能无法直连，请在偏好设置开启代理后重试。' : undefined}
       >
@@ -198,7 +252,7 @@ function CoverImage({
     )
   }
   return (
-    <div className="cover-frame">
+    <div className="cover-frame" ref={rootRef}>
       {!loaded && <div className="thumb-loading shimmer" aria-hidden="true" />}
       {resolved && (
         <img
@@ -687,8 +741,24 @@ export default function DesktopApp({
         payload = { favcat: Number(fav) || 0, cursor, ...connection }
       }
 
+      const popularCacheKey = action === 'popular'
+        ? `popular|${connection.site}|${connection.cookie}|${connection.proxy_host}:${connection.proxy_port}`
+        : ''
+      if (popularCacheKey) {
+        const cached = readBrowseCache(popularCacheKey)
+        if (cached) {
+          setResults(cached.galleries)
+          setNextCursor(cached.nextCursor)
+          setTotalText(cached.totalText ?? '')
+          setCursors(stack)
+          setCursorIndex(index)
+          return
+        }
+      }
+
       const data = await engineRequest<GalleryListResult>(action, payload)
       if (browseRequest.current !== token) return
+      if (popularCacheKey) writeBrowseCache(popularCacheKey, data)
       setResults(data.galleries)
       setNextCursor(data.nextCursor)
       setTotalText(data.totalText ?? '')
