@@ -1,8 +1,8 @@
 import unittest
 
 from eh_client import (
-    EhClient, EhError, build_search_params, extract_image_url, parse_cookie_header,
-    parse_gallery_list, parse_gallery_page, parse_page_links,
+    EhClient, EhError, build_search_params, extract_image_url, is_allowed_thumbnail_url,
+    parse_cookie_header, parse_gallery_list, parse_gallery_page, parse_page_links,
 )
 from library_service import LibraryService
 
@@ -171,6 +171,14 @@ class ClientValidationTests(unittest.TestCase):
         with self.assertRaises(EhError):
             EhClient().gallery("https://e-hentai.org/favorites.php")
 
+    def test_thumbnail_url_allowlist(self):
+        self.assertTrue(is_allowed_thumbnail_url("https://ehgt.org/w/02/888/1.webp"))
+        self.assertTrue(is_allowed_thumbnail_url("https://s.exhentai.org/t/1.jpg"))
+        self.assertFalse(is_allowed_thumbnail_url("https://evil.example/1.jpg"))
+        self.assertFalse(is_allowed_thumbnail_url("file:///etc/passwd"))
+        with self.assertRaises(EhError):
+            EhClient().thumbnail("https://127.0.0.1/secret")
+
     def test_exhentai_client_uses_exhentai_base(self):
         client = EhClient(site="ex-hentai", cookie="igneous=token; ipb_member_id=7")
         self.assertEqual(client.base_url, "https://exhentai.org")
@@ -191,6 +199,10 @@ class LibraryServiceTests(unittest.TestCase):
             self.options = options
             self.calls = []
 
+        def popular(self):
+            self.calls.append(("popular", {}))
+            return {"galleries": [], "nextCursor": None, "prevCursor": None, "totalText": ""}
+
         def search(self, **kwargs):
             self.calls.append(("search", kwargs))
             return {"galleries": [], "nextCursor": None, "prevCursor": None, "totalText": ""}
@@ -206,6 +218,21 @@ class LibraryServiceTests(unittest.TestCase):
         def reader_page(self, **kwargs):
             self.calls.append(("reader_page", kwargs))
             return {"index": kwargs["index"]}
+
+    def test_popular_action_forwards_connection_options(self):
+        created = []
+
+        def factory(**options):
+            client = self.FakeClient(**options)
+            created.append(client)
+            return client
+
+        result = LibraryService(client_factory=factory).handle(
+            "popular", {"proxy_host": "", "proxy_port": "7890", "site": "e-hentai"},
+        )
+        self.assertEqual(created[0].options["proxy_host"], "")
+        self.assertEqual(created[0].calls[0][0], "popular")
+        self.assertEqual(result["galleries"], [])
 
     def test_search_maps_payload_to_client_options(self):
         created = []

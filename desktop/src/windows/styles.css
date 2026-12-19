@@ -1,1 +1,6 @@
 @import '../styles/base.css';
+
+/* Subtle Windows Fluent polish layered on top of shared base tokens */
+.windows-shell .sidebar-drag-top {
+  min-height: 28px;
+}

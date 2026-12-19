@@ -246,7 +246,7 @@ fn start_task(app: AppHandle, state: State<'_, SharedState>, action: String, pay
 
 #[tauri::command]
 fn engine_request(app: AppHandle, state: State<'_, SharedState>, action: String, request_id: String, payload: Value) -> Result<(), String> {
-    if !matches!(action.as_str(), "search" | "favorites" | "gallery" | "reader_page") {
+    if !matches!(action.as_str(), "popular" | "search" | "favorites" | "gallery" | "reader_page" | "thumbnail") {
         return Err("未知请求类型。".into());
     }
 
@@ -316,6 +316,28 @@ fn open_output(path: String) -> Result<(), String> {
 fn main() {
     tauri::Builder::default()
         .manage(SharedState(Arc::new(Mutex::new(AppState::default()))))
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            if let Some(window) = app.get_webview_window("main") {
+                use window_vibrancy::{
+                    apply_liquid_glass, apply_vibrancy, LiquidGlassOptions,
+                    NSGlassEffectViewStyle, NSVisualEffectMaterial, NSVisualEffectState,
+                };
+                // Use native macOS 26+ Liquid Glass behind the webview and fall back
+                // cleanly to Sidebar vibrancy on macOS 15 and earlier.
+                let glass_options = LiquidGlassOptions::new(NSGlassEffectViewStyle::Regular);
+                if apply_liquid_glass(&window, glass_options).is_err() {
+                    let _ = apply_vibrancy(
+                        &window,
+                        NSVisualEffectMaterial::Sidebar,
+                        Some(NSVisualEffectState::Active),
+                        None,
+                    );
+                }
+            }
+            let _ = app;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             start_task,
             cancel_task,

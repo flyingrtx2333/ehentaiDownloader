@@ -331,6 +331,18 @@ def extract_image_url(html_text: str) -> Optional[str]:
     return None
 
 
+ALLOWED_THUMB_DOMAINS = ("ehgt.org", "e-hentai.org", "exhentai.org")
+MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024
+
+
+def is_allowed_thumbnail_url(url: str) -> bool:
+    parsed = urlsplit((url or "").strip())
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    host = (parsed.hostname or "").lower()
+    return any(host == domain or host.endswith(f".{domain}") for domain in ALLOWED_THUMB_DOMAINS)
+
+
 class EhClient:
     """Session-backed client for search, favorites, gallery details and reading."""
 
@@ -380,6 +392,13 @@ class EhClient:
                 gallery["galleryUrl"] = gallery["galleryUrl"].replace(
                     "https://e-hentai.org", self.base_url, 1,
                 )
+        return result
+
+    def popular(self) -> dict[str, Any]:
+        """Return the site's current popular/recommended galleries."""
+        result = self._list_page("/popular", {"inline_set": "dm_l"})
+        result["nextCursor"] = None
+        result["prevCursor"] = None
         return result
 
     def search(self, query: str = "", categories: Optional[list[str]] = None,
@@ -462,5 +481,32 @@ class EhClient:
             "index": index,
             "pageUrl": page_url,
             "size": len(response.content),
+            "dataUrl": f"data:{mime};base64,{encoded}",
+        }
+
+    def thumbnail(self, url: str) -> dict[str, Any]:
+        target = (url or "").strip()
+        if target.startswith("//"):
+            target = f"https:{target}"
+        if not is_allowed_thumbnail_url(target):
+            raise EhError("缩略图地址不受支持。")
+        try:
+            response = self.session.get(
+                target,
+                headers={**self.headers, "Referer": self.base_url + "/", "accept": "image/*"},
+                timeout=15,
+            )
+        except requests.RequestException as exc:
+            raise EhError(f"缩略图下载失败：{exc}") from exc
+        if response.status_code >= 400 or not response.content:
+            raise EhError(f"缩略图下载失败：状态码 {response.status_code}")
+        if len(response.content) > MAX_THUMBNAIL_BYTES:
+            raise EhError("缩略图体积过大。")
+        mime = (response.headers.get("Content-Type") or "image/webp").split(";")[0].strip()
+        if not mime.startswith("image/"):
+            mime = "image/webp"
+        encoded = base64.b64encode(response.content).decode("ascii")
+        return {
+            "url": target,
             "dataUrl": f"data:{mime};base64,{encoded}",
         }

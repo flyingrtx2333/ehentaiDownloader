@@ -35,6 +35,7 @@ export type SiteId = 'e-hentai' | 'ex-hentai'
 
 export interface AppSettings {
   savePath: string
+  proxyEnabled: boolean
   proxyHost: string
   proxyPort: string
   generatePdf: boolean

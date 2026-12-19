@@ -1,12 +1,21 @@
 {
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
         "title": "Manga Desk",
-        "width": 960,
-        "height": 600,
-        "minWidth": 900,
-        "minHeight": 540
+        "width": 1240,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 620,
+        "decorations": true,
+        "transparent": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 20,
+          "y": 24
+        }
       }
     ]
   },

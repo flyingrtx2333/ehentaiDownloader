@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 from eh_client import EhClient, EhError
 
-QUERY_ACTIONS = {"search", "favorites", "gallery", "reader_page"}
+QUERY_ACTIONS = {"popular", "search", "favorites", "gallery", "reader_page", "thumbnail"}
 
 
 class LibraryService:
@@ -39,6 +39,9 @@ class LibraryService:
             return int(value)
         except (TypeError, ValueError) as exc:
             raise EhError(f"{label}必须是数字。") from exc
+
+    def popular(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._client(payload).popular()
 
     def search(self, payload: dict[str, Any]) -> dict[str, Any]:
         categories = payload.get("categories")
@@ -71,6 +74,9 @@ class LibraryService:
             index=index if index is not None else 1,
             page_url=str(payload.get("page_url") or "") or None,
         )
+
+    def thumbnail(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._client(payload).thumbnail(str(payload.get("url") or ""))
 
     def handle(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
         if action not in QUERY_ACTIONS:
