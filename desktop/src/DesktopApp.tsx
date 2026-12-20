@@ -2193,7 +2193,7 @@ export default function DesktopApp({
     {/* Immersive Full-Window Reader with Floating Liquid Glass HUD */}
     {reader && (
       <div
-        className={`modal-overlay reader-overlay ${readerHudVisible || reader.loading || reader.error ? 'hud-visible' : 'hud-hidden'}`}
+        className={`modal-overlay reader-overlay ${platform === 'mac' ? 'is-mac' : ''} ${readerHudVisible || reader.loading || reader.error ? 'hud-visible' : 'hud-hidden'}`}
         onMouseMove={revealReaderHud}
         role="dialog"
         aria-modal="true"

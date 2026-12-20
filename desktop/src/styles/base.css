@@ -2304,6 +2304,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   justify-content: space-between;
   gap: 14px;
 }
+/* Keep the reader's close button clear of the macOS traffic lights, which
+   float over the full-window reader overlay. */
+.reader-overlay.is-mac .reader-hud-top {
+  padding-left: 92px;
+}
 .reader-hud-bottom {
   bottom: 0;
   flex-direction: column;

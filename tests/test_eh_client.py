@@ -196,6 +196,55 @@ class ClientValidationTests(unittest.TestCase):
         with self.assertRaises(EhError):
             EhClient().gallery("https://e-hentai.org/favorites.php")
 
+    def test_gallery_follows_content_warning_link(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        warning = (
+            '<html><body><h1>Content Warning</h1>'
+            '<a href="https://e-hentai.org/g/1001/abcdef1234/?nw=session">View Gallery</a>'
+            "</body></html>"
+        )
+        calls = []
+
+        def fake_fetch(url, timeout=15):
+            calls.append(url)
+            text = warning if len(calls) == 1 else GALLERY_HTML
+            return SimpleNamespace(text=text, url=url, status_code=200)
+
+        client = EhClient()
+        with patch.object(client, "_fetch", side_effect=fake_fetch):
+            detail = client.gallery("https://e-hentai.org/g/1001/abcdef1234/")
+        self.assertEqual(calls, [
+            "https://e-hentai.org/g/1001/abcdef1234/",
+            "https://e-hentai.org/g/1001/abcdef1234/?nw=session",
+        ])
+        self.assertEqual(detail["pages"], 179)
+        self.assertEqual(len(detail["thumbnails"]), 2)
+
+    def test_gallery_raises_when_content_warning_persists(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        warning = '<h1>Content Warning</h1><a href="?nw=session">View Gallery</a>'
+        client = EhClient()
+        with patch.object(client, "_fetch", return_value=SimpleNamespace(text=warning, url="u", status_code=200)):
+            with self.assertRaises(EhError) as ctx:
+                client.gallery("https://e-hentai.org/g/1001/abcdef1234/")
+        self.assertIn("内容警告", str(ctx.exception))
+
+    def test_gallery_rejects_page_without_gallery_data(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        client = EhClient()
+        with patch.object(client, "_fetch", return_value=SimpleNamespace(
+            text="<html><body><p>Gallery not found</p></body></html>", url="u", status_code=200,
+        )):
+            with self.assertRaises(EhError) as ctx:
+                client.gallery("https://e-hentai.org/g/1001/abcdef1234/")
+        self.assertIn("未能解析", str(ctx.exception))
+
     def test_thumbnail_url_allowlist(self):
         self.assertTrue(is_allowed_thumbnail_url("https://ehgt.org/w/02/888/1.webp"))
         self.assertTrue(is_allowed_thumbnail_url("https://s.exhentai.org/t/1.jpg"))

@@ -453,15 +453,27 @@ class EhClient:
             raise EhError("登录状态无效，请重新登录。")
         return {"cookie": format_cookie_header(picked), "site": self.site}
 
-    def _get(self, url: str, timeout: int = 15) -> requests.Response:
+    def _fetch(self, url: str, timeout: int = 15) -> requests.Response:
         try:
-            response = self.session.get(url, headers=self.headers, timeout=timeout, allow_redirects=True)
+            return self.session.get(url, headers=self.headers, timeout=timeout, allow_redirects=True)
         except requests.RequestException as exc:
             raise EhError(f"网络请求失败：{exc}") from exc
+
+    def _get(self, url: str, timeout: int = 15) -> requests.Response:
+        response = self._fetch(url, timeout)
+        text = response.text or ""
+        # Galleries flagged "Offensive For Everyone" return a Content Warning
+        # interstitial instead of the gallery.  Following its "View Gallery"
+        # link sets the session-scoped ``nw`` cookie and yields the real page.
+        if "Content Warning" in text and "?nw=session" in text:
+            separator = "&" if "?" in url else "?"
+            response = self._fetch(f"{url}{separator}nw=session", timeout)
+            text = response.text or ""
         final_url = response.url or url
         if "forums.e-hentai.org" in final_url or "act=Login" in final_url or "bounce_login" in final_url:
             raise EhError("需要登录：请先在偏好设置中登录 E-Hentai 账号。")
-        text = response.text
+        if "Content Warning" in text:
+            raise EhError("该画廊带有内容警告，未能自动确认，请稍后重试。")
         if "Your IP address has been temporarily banned" in text:
             raise EhError("当前 IP 被站点临时封禁，请更换代理节点后重试。")
         if self.site == "ex-hentai" and "sad panda" in text.lower():
@@ -523,6 +535,8 @@ class EhClient:
         target = target.split("?")[0].split("#")[0]
         html_text = self._get(target).text
         detail = parse_gallery_page(html_text, target)
+        if not detail["title"] and not detail["pages"] and not detail["thumbnails"]:
+            raise EhError("未能解析画廊详情，站点页面可能已变化，请稍后重试。")
         detail["galleryUrl"] = target.rstrip("/") + "/"
         for thumb in detail["thumbnails"]:
             thumb["url"] = thumb["url"].replace("https://e-hentai.org", self.base_url, 1)
