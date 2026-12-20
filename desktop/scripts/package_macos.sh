@@ -14,6 +14,13 @@ if [[ ! -d "$app" ]]; then
   exit 1
 fi
 
+# Tauri's bundle output is only linker-signed, which leaves the bundle seal
+# invalid ("code has no resources but signature indicates they must be
+# present") and keeps Spotlight from surfacing the app. Ad-hoc sign the
+# whole bundle so the signature covers Info.plist and resources.
+codesign --force --deep --sign - "$app"
+codesign --verify --deep --strict "$app"
+
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 ditto "$app" "$stage/Manga Desk.app"
