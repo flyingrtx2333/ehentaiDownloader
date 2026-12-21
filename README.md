@@ -1,6 +1,6 @@
 # Manga Desk
 
-漫画浏览、阅读与下载桌面工具。`v0.2.3` 提供 Windows 安装包和 macOS 磁盘映像（Apple 芯片 / Intel）。桌面端采用 **Tauri v2 + React + TypeScript**，macOS 界面适配 **Liquid Glass（液态玻璃）** 视觉规范，底层复用同一套 Python 下载与浏览引擎。
+漫画浏览、阅读与下载桌面工具。`v0.3.0` 提供 Windows 安装包和 macOS 磁盘映像（Apple 芯片 / Intel）。桌面端采用 **Tauri v2 + React + TypeScript**，macOS 界面适配 **Liquid Glass（液态玻璃）** 视觉规范，底层复用同一套 Python 下载与浏览引擎。
 
 ## 界面预览
 
@@ -18,7 +18,7 @@ macOS Liquid Glass 界面（首页推荐加载中的骨架屏视图；为避免�
 - Apple 芯片 Mac：`*_macos_arm64.dmg`
 - Intel Mac：`*_macos_x86_64.dmg`
 
-安装包均内置 Python 下载引擎，使用时无需单独安装 Python。macOS 包目前未进行 Apple 公证，首次打开若被系统拦截，可在 **系统设置 → 隐私与安全性** 中允许打开。
+安装包均内置 Python 下载引擎，使用时无需单独安装 Python。macOS 包已做 ad-hoc 临时签名但未进行 Apple 公证，首次打开若被系统拦截，可在 **系统设置 → 隐私与安全性** 中允许打开。
 
 ## 功能
 
