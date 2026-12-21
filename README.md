@@ -1,5 +1,15 @@
 # Manga Desk
 
+[![CI](https://github.com/flyingrtx2333/ehentaiDownloader/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/flyingrtx2333/ehentaiDownloader/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/flyingrtx2333/ehentaiDownloader)](https://github.com/flyingrtx2333/ehentaiDownloader/releases)
+[![Stars](https://img.shields.io/github/stars/flyingrtx2333/ehentaiDownloader?style=flat)](https://github.com/flyingrtx2333/ehentaiDownloader/stargazers)
+[![License](https://img.shields.io/github/license/flyingrtx2333/ehentaiDownloader)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-blue)](#安装)
+[![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri&logoColor=white)](https://tauri.app)
+[![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org)
+
 漫画浏览、阅读与下载桌面工具。`v0.3.0` 提供 Windows 安装包和 macOS 磁盘映像（Apple 芯片 / Intel）。桌面端采用 **Tauri v2 + React + TypeScript**，macOS 界面适配 **Liquid Glass（液态玻璃）** 视觉规范，底层复用同一套 Python 下载与浏览引擎。
 
 ## 界面预览
@@ -91,6 +101,10 @@ python desktop/scripts/build_engine.py
 ## 站点与账号
 
 在 **偏好设置 → 站点与账号** 中可切换 `e-hentai` 或 `ex-hentai`。访问 `ex-hentai` 或浏览收藏夹需要登录：点击 **登录账号** 会打开应用内登录窗口，在其中使用 E-Hentai 账号正常登录即可（如遇人机验证，请按页面提示完成），登录成功后窗口会自动关闭并同步登录凭证。应用不会保存账号密码，仅在本机保存登录凭证，不会上传到任何第三方位置。
+
+## Star 趋势
+
+[![Star History Chart](https://api.star-history.com/svg?repos=flyingrtx2333/ehentaiDownloader&type=Date)](https://star-history.com/#flyingrtx2333/ehentaiDownloader&Date)
 
 ## 开源许可证
 
