@@ -1,7 +1,7 @@
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashSet},
-    fs::{self, File},
+    fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
@@ -141,12 +141,10 @@ fn session_path(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn write_session_file(path: &Path, contents: &str) -> Result<(), String> {
     // Write to a sibling temp file and rename so a crash mid-write cannot
-    // truncate the previous session snapshot.
+    // truncate the previous session snapshot. Skip fsync to avoid forcing
+    // an SSD flush on every background session save during downloads.
     let temp_path = path.with_extension("json.tmp");
-    let mut file = File::create(&temp_path).map_err(|error| format!("无法保存会话记录：{error}"))?;
-    file.write_all(contents.as_bytes()).map_err(|error| format!("无法保存会话记录：{error}"))?;
-    file.sync_all().map_err(|error| format!("无法保存会话记录：{error}"))?;
-    drop(file);
+    fs::write(&temp_path, contents.as_bytes()).map_err(|error| format!("无法保存会话记录：{error}"))?;
     fs::rename(&temp_path, path).map_err(|error| format!("无法保存会话记录：{error}"))
 }
 
@@ -481,10 +479,11 @@ fn thumbnail_response(cache_root: &Path, request: &Request<Vec<u8>>) -> Response
             .expect("valid not-found response")
     };
     let name = request.uri().path().trim_start_matches('/');
-    let bytes = name.as_bytes();
-    let valid = bytes.len() == 44
-        && name.ends_with(".img")
-        && bytes[..40].iter().all(u8::is_ascii_hexdigit);
+    let valid = name
+        .strip_suffix(".img")
+        .map(|stem| stem.strip_prefix("reader_").unwrap_or(stem))
+        .map(|hex| hex.len() == 40 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .unwrap_or(false);
     if !valid {
         return not_found();
     }
@@ -493,6 +492,7 @@ fn thumbnail_response(cache_root: &Path, request: &Request<Vec<u8>>) -> Response
         Ok(content) if !content.is_empty() => Response::builder()
             .status(StatusCode::OK)
             .header("Content-Type", sniff_image_mime(&content))
+            .header("Content-Length", content.len().to_string())
             .header("Cache-Control", "max-age=31536000, immutable")
             .body(Cow::Owned(content))
             .expect("valid thumbnail response"),
@@ -635,7 +635,27 @@ mod tests {
         let response = thumbnail_response(&dir, &request);
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()["Content-Type"], "image/webp");
+        assert_eq!(response.headers()["Content-Length"], "16");
         assert_eq!(response.body().as_ref(), b"RIFF\x00\x00\x00\x00WEBPdata");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn thumbnail_protocol_serves_cached_reader_pages() {
+        let dir = std::env::temp_dir().join(format!("manga-desk-page-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("thumbs")).unwrap();
+        let name = format!("reader_{}.img", "c".repeat(40));
+        fs::write(dir.join("thumbs").join(&name), b"\xFF\xD8readerjpeg").unwrap();
+
+        let request = Request::builder()
+            .uri(format!("thumb://localhost/{name}"))
+            .body(Vec::new())
+            .unwrap();
+        let response = thumbnail_response(&dir, &request);
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["Content-Type"], "image/jpeg");
+        assert_eq!(response.body().as_ref(), b"\xFF\xD8readerjpeg");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -648,6 +668,8 @@ mod tests {
             "thumb://localhost/".to_string(),
             "thumb://localhost/abc.img".to_string(),
             "thumb://localhost/..%2Fsecret".to_string(),
+            "thumb://localhost/reader_../secret.img".to_string(),
+            "thumb://localhost/reader_short.img".to_string(),
             format!("thumb://localhost/{missing}"),
         ] {
             let request = Request::builder().uri(uri).body(Vec::new()).unwrap();

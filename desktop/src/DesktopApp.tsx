@@ -562,6 +562,8 @@ export default function DesktopApp({
   const detailRequest = useRef(0)
   const readerRequest = useRef(0)
   const hudTimer = useRef<number | null>(null)
+  const readerPrefetchTimer = useRef<number | null>(null)
+  const readerPrefetched = useRef(new Set<string>())
   const nativeRuntime = isTauri()
 
   const selectedTask = useMemo(() => tasks.find((task) => task.id === selectedId) ?? tasks[0], [tasks, selectedId])
@@ -653,7 +655,7 @@ export default function DesktopApp({
         const message = `无法保存会话记录：${String(error)}`
         setLogs((items) => items[items.length - 1] === message ? items : [...items.slice(-199), message])
       })
-    }, 250)
+    }, 1500)
     return () => window.clearTimeout(timer)
   }, [logs, nativeRuntime, sessionReady, tasks])
 
@@ -663,31 +665,46 @@ export default function DesktopApp({
     let disposed = false
     void import('@tauri-apps/api/event').then(({ listen }) => listen<BridgeEvent>('task-event', (event) => {
       const payload = event.payload
-      if (payload.type === 'log' && payload.message) setLogs((items) => [...items.slice(-199), payload.message!])
+      if (payload.type === 'log' && payload.message) {
+        const msg = payload.message
+        setLogs((items) => items[items.length - 1] === msg ? items : [...items.slice(-199), msg])
+      }
       if (!payload.taskId) return
-      setTasks((items) => items.map((task) => {
-        if (task.id !== payload.taskId) return task
-        if (payload.type === 'metadata' && payload.title) return { ...task, title: payload.title }
-        if (payload.type === 'progress') {
-          if (task.status === 'cancelled') return task
-          return {
-            ...task, status: 'running', progress: payload.progress ?? task.progress,
-            detail: payload.status ?? task.detail, success: payload.success ?? task.success,
-            failed: payload.failed ?? task.failed, total: payload.total ?? task.total,
+      const taskId = payload.taskId
+      setTasks((items) => {
+        if (!items.some((task) => task.id === taskId)) return items
+        const next = items.map((task) => {
+          if (task.id !== taskId) return task
+          if (payload.type === 'metadata' && payload.title && payload.title !== task.title) {
+            return { ...task, title: payload.title }
           }
-        }
-        if (payload.type === 'completed') {
-          const status = payload.status === 'completed' ? 'completed' as const
-            : payload.status === 'cancelled' ? 'cancelled' as const : 'failed' as const
-          return restoreTaskTitle({
-            ...task, status,
-            progress: status === 'completed' ? 100 : task.progress,
-            detail: payload.error ?? (status === 'completed' ? '任务已完成。' : status === 'cancelled' ? '已停止任务。' : '任务未完成。'),
-            outputPath: payload.outputPath,
-          })
-        }
-        return task
-      }))
+          if (payload.type === 'progress') {
+            if (task.status === 'cancelled') return task
+            const progress = payload.progress ?? task.progress
+            const detail = payload.status ?? task.detail
+            const success = payload.success ?? task.success
+            const failed = payload.failed ?? task.failed
+            const total = payload.total ?? task.total
+            if (task.status === 'running' && task.progress === progress && task.detail === detail
+              && task.success === success && task.failed === failed && task.total === total) {
+              return task
+            }
+            return { ...task, status: 'running' as const, progress, detail, success, failed, total }
+          }
+          if (payload.type === 'completed') {
+            const status = payload.status === 'completed' ? 'completed' as const
+              : payload.status === 'cancelled' ? 'cancelled' as const : 'failed' as const
+            return restoreTaskTitle({
+              ...task, status,
+              progress: status === 'completed' ? 100 : task.progress,
+              detail: payload.error ?? (status === 'completed' ? '任务已完成。' : status === 'cancelled' ? '已停止任务。' : '任务未完成。'),
+              outputPath: payload.outputPath,
+            })
+          }
+          return task
+        })
+        return next.every((item, index) => item === items[index]) ? items : next
+      })
     }).then((fn) => {
       if (disposed) fn()
       else unlisten = fn
@@ -768,6 +785,7 @@ export default function DesktopApp({
   useEffect(() => {
     return () => {
       if (hudTimer.current !== null) window.clearTimeout(hudTimer.current)
+      if (readerPrefetchTimer.current !== null) window.clearTimeout(readerPrefetchTimer.current)
     }
   }, [])
 
@@ -1180,8 +1198,40 @@ export default function DesktopApp({
     setSection('downloads')
   }
 
+  function scheduleReaderPrefetch(gallery: GalleryDetail, currentIndex: number) {
+    if (readerPrefetchTimer.current !== null) {
+      window.clearTimeout(readerPrefetchTimer.current)
+      readerPrefetchTimer.current = null
+    }
+    const total = Math.max(1, gallery.pages || 1)
+    const nextIndex = currentIndex + 1
+    if (nextIndex > total) return
+    const key = `${gallery.galleryUrl}|${nextIndex}`
+    if (readerPrefetched.current.has(key)) return
+    readerPrefetchTimer.current = window.setTimeout(() => {
+      readerPrefetchTimer.current = null
+      if (readerPrefetched.current.has(key)) return
+      if (readerPrefetched.current.size >= 128) {
+        const oldest = readerPrefetched.current.values().next().value
+        if (oldest) readerPrefetched.current.delete(oldest)
+      }
+      readerPrefetched.current.add(key)
+      const pageUrl = gallery.thumbnails.find((item) => item.index === nextIndex)?.url
+      // Warm the engine's on-disk cache for the next page only; image bytes never enter JS.
+      void engineRequest('reader_page', {
+        gallery_url: gallery.galleryUrl, index: nextIndex, page_url: pageUrl, ...connection,
+      }, 25000).catch(() => {
+        readerPrefetched.current.delete(key)
+      })
+    }, 600)
+  }
+
   async function loadReaderPage(gallery: GalleryDetail, index: number) {
     const token = ++readerRequest.current
+    if (readerPrefetchTimer.current !== null) {
+      window.clearTimeout(readerPrefetchTimer.current)
+      readerPrefetchTimer.current = null
+    }
     setJumpValue(String(index))
     setReaderHudVisible(true)
     setReader((current) => current ? { ...current, index, loading: true, error: undefined, dataUrl: undefined } : current)
@@ -1191,8 +1241,11 @@ export default function DesktopApp({
         gallery_url: gallery.galleryUrl, index, page_url: pageUrl, ...connection,
       })
       if (readerRequest.current !== token) return
-      setReader((current) => current ? { ...current, index: data.index, dataUrl: data.dataUrl, loading: false, error: undefined } : current)
+      const src = data.file ? thumbnailUrl(data.file) : (data.dataUrl ?? '')
+      if (!src) throw new Error('阅读页图片数据为空。')
+      setReader((current) => current ? { ...current, index: data.index, dataUrl: src, loading: false, error: undefined } : current)
       revealReaderHud()
+      scheduleReaderPrefetch(gallery, data.index)
     } catch (error) {
       if (readerRequest.current !== token) return
       setReader((current) => current ? { ...current, loading: false, error: errorMessage(error) } : current)
@@ -1209,6 +1262,10 @@ export default function DesktopApp({
   function closeReader() {
     readerRequest.current += 1
     if (hudTimer.current !== null) window.clearTimeout(hudTimer.current)
+    if (readerPrefetchTimer.current !== null) {
+      window.clearTimeout(readerPrefetchTimer.current)
+      readerPrefetchTimer.current = null
+    }
     setReader(null)
     setReaderHudVisible(true)
   }

@@ -14,7 +14,6 @@ from uuid import uuid4
 
 from cancellation import TaskCancelled
 from manga_downloader import MangaDownloader
-from pdf_generator import PDFGenerator
 
 EventSink = Callable[[dict], None]
 
@@ -106,6 +105,8 @@ class TaskService:
             download_dir = downloader.last_download_dir
             self._event("log", task_id, message="图片下载完成。")
             if request.generate_pdf and download_dir:
+                from pdf_generator import PDFGenerator
+
                 self._event("log", task_id, message="正在生成 PDF…")
                 pdf_ok = PDFGenerator().generate_pdf_from_folder(
                     str(download_dir), author=request.pdf_author.strip() or None,
@@ -143,6 +144,8 @@ class TaskService:
             self._event("progress", task_id, progress=round(progress, 1), status=status)
 
         try:
+            from pdf_generator import PDFGenerator
+
             success = PDFGenerator().generate_pdf_from_folder(
                 str(folder), output_path=str(output_path), author=request.author.strip() or None,
                 progress_callback=on_progress,

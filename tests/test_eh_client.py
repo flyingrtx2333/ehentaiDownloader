@@ -545,5 +545,72 @@ class NetworkResilienceTests(unittest.TestCase):
         self.assertEqual(mocked.call_args.kwargs["kind"], "thumb")
 
 
+class ReaderCacheTests(unittest.TestCase):
+    def test_reader_page_caches_to_disk_and_serves_repeat_without_network(self):
+        import tempfile
+        from pathlib import Path
+        from library_service import LibraryService
+
+        calls = []
+
+        class FakeReaderClient:
+            def reader_page(self, **kwargs):
+                calls.append(kwargs)
+                return {
+                    "index": kwargs["index"], "pageUrl": "https://e-hentai.org/s/abc/1-1",
+                    "size": 11, "mime": "image/jpeg", "content": b"jpeg-bytes!",
+                }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            service = LibraryService(client_factory=lambda **kw: FakeReaderClient(), thumb_cache_dir=tmp)
+            payload = {"gallery_url": "https://e-hentai.org/g/1/abc/", "index": 1}
+            first = service.handle("reader_page", payload)
+            second = service.handle("reader_page", payload)
+
+            self.assertEqual(first["file"], second["file"])
+            self.assertNotIn("dataUrl", first)
+            self.assertTrue(second.get("cached"))
+            self.assertEqual(len(calls), 1, "second read must be served from disk cache")
+            self.assertTrue((Path(tmp) / first["file"]).is_file())
+            self.assertEqual(first["file"][:7], "reader_")
+
+    def test_reader_cache_prune_respects_file_cap_and_leaves_covers_alone(self):
+        import tempfile
+        from pathlib import Path
+        import library_service as ls
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_cap = ls.READER_CACHE_MAX_FILES
+            ls.READER_CACHE_MAX_FILES = 5
+            try:
+                for i in range(8):
+                    p = root / f"reader_{i:040d}.img"
+                    p.write_bytes(b"x" * 100)
+                    import os, time
+                    os.utime(p, (time.time() - 100 + i, time.time() - 100 + i))
+                cover = root / f"{'a' * 40}.img"
+                cover.write_bytes(b"cover")
+
+                service = ls.LibraryService(thumb_cache_dir=root)
+                service._prune_reader_cache()
+                service._prune_thumb_cache()
+
+                remaining = sorted(p.name for p in root.glob("reader_*.img"))
+                self.assertEqual(len(remaining), 5)
+                self.assertTrue(cover.exists(), "cover pruning must not delete cover files here")
+                self.assertIn(cover.name, [p.name for p in root.glob("*.img")])
+            finally:
+                ls.READER_CACHE_MAX_FILES = old_cap
+
+    def test_reader_page_rejects_non_positive_index(self):
+        from library_service import LibraryService
+        from eh_client import EhError
+
+        service = LibraryService()
+        with self.assertRaises(EhError):
+            service.reader_page({"gallery_url": "https://e-hentai.org/g/1/abc/", "index": 0})
+
+
 if __name__ == "__main__":
     unittest.main()

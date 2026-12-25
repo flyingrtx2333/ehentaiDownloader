@@ -106,8 +106,10 @@ export interface GalleryDetail {
 export interface ReaderPageResult {
   index: number
   pageUrl: string
-  size: number
-  dataUrl: string
+  size?: number
+  file?: string
+  dataUrl?: string
+  cached?: boolean
 }
 
 export interface EngineResponse {

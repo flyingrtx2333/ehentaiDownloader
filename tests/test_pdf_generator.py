@@ -65,6 +65,33 @@ class PDFGeneratorTests(unittest.TestCase):
         self.assertEqual(info["total_images"], 2)
         self.assertEqual(info["image_files"], ["1.jpg", "2.png"])
 
+    def test_jpeg_pages_are_embedded_losslessly_and_temp_file_removed(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            Image.new("RGB", (64, 96), (120, 40, 60)).save(folder / "1.jpg", quality=95)
+            raw_jpeg = (folder / "1.jpg").read_bytes()
+            output = folder / "out.pdf"
+
+            self.assertTrue(PDFGenerator().generate_pdf_from_folder(str(folder), str(output)))
+
+            data = output.read_bytes()
+            self.assertTrue(data.startswith(b"%PDF-1.4"))
+            self.assertIn(b"/Filter /DCTDecode", data)
+            self.assertIn(raw_jpeg, data, "JPEG stream should be embedded byte-for-byte")
+            self.assertFalse(list(folder.glob("*.part")))
+            self.assertTrue(data.rstrip().endswith(b"%%EOF"))
+
+    def test_cmyk_and_grayscale_jpegs_are_converted_to_rgb(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            Image.new("CMYK", (20, 30), (0, 128, 0, 0)).save(folder / "1.jpg")
+            Image.new("L", (20, 30), 128).save(folder / "2.jpg")
+            output = folder / "out.pdf"
+
+            self.assertTrue(PDFGenerator().generate_pdf_from_folder(str(folder), str(output)))
+            data = output.read_bytes()
+            self.assertEqual(data.count(b"/DeviceRGB"), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

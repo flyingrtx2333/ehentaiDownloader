@@ -7,7 +7,6 @@ covered by offline fixture tests; network access only happens in ``EhClient``.
 
 from __future__ import annotations
 
-import base64
 import re
 import time
 from html import unescape
@@ -708,12 +707,12 @@ class EhClient:
         mime = (response.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip()
         if not mime.startswith("image/"):
             mime = "image/jpeg"
-        encoded = base64.b64encode(response.content).decode("ascii")
         return {
             "index": index,
             "pageUrl": page_url,
             "size": len(response.content),
-            "dataUrl": f"data:{mime};base64,{encoded}",
+            "mime": mime,
+            "content": response.content,
         }
 
     def thumbnail(self, url: str) -> dict[str, Any]:
