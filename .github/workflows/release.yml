@@ -48,11 +48,8 @@ jobs:
           path: release-assets/*
           if-no-files-found: error
 
-  macos:
-    strategy:
-      matrix:
-        runner: [macos-15, macos-15-intel]
-    runs-on: ${{ matrix.runner }}
+  macos-arm:
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -79,12 +76,49 @@ jobs:
         run: bash desktop/scripts/package_macos.sh release-assets
       - uses: actions/upload-artifact@v4
         with:
-          name: release-${{ matrix.runner }}
+          name: release-macos-arm
+          path: release-assets/*
+          if-no-files-found: error
+
+  # Intel hosted runners are scarce and can sit queued until GitHub cancels
+  # them. Treat Intel as best-effort so it never blocks a stable release.
+  macos-intel:
+    runs-on: macos-15-intel
+    continue-on-error: true
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check release version
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./desktop/package.json').version")"
+      - name: Build Python engine
+        run: |
+          python3 -m pip install -r requirements.txt 'pyinstaller>=6,<7'
+          python3 desktop/scripts/build_engine.py
+      - name: Build macOS app
+        working-directory: desktop
+        run: |
+          npm ci
+          npx tauri build --config src-tauri/tauri.macos.conf.json
+      - name: Package macOS disk image
+        run: bash desktop/scripts/package_macos.sh release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-intel
           path: release-assets/*
           if-no-files-found: error
 
   release:
-    needs: [windows, macos]
+    needs: [windows, macos-arm, macos-intel]
+    if: ${{ always() && needs.windows.result == 'success' && needs.macos-arm.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -97,14 +131,15 @@ jobs:
       - name: Verify release assets
         run: |
           test "$(find release-assets -maxdepth 1 -name '*.exe' | wc -l)" -eq 1
-          test "$(find release-assets -maxdepth 1 -name '*.dmg' | wc -l)" -eq 2
+          test "$(find release-assets -maxdepth 1 -name '*macos_arm64.dmg' | wc -l)" -eq 1
+          test "$(find release-assets -maxdepth 1 -name '*.dmg' | wc -l)" -ge 1
           ls -lh release-assets
       - uses: softprops/action-gh-release@v2
         with:
           name: Manga Desk ${{ github.ref_name }}
           generate_release_notes: true
           body: |
-            Choose the Windows x64 installer, macOS Apple Silicon DMG, or macOS Intel DMG for your computer. Each package includes the Python download engine.
+            Choose the Windows x64 installer or macOS DMG for your computer. Each package includes the Python download engine. (If the Intel DMG is not listed, GitHub's Intel build runner was unavailable at publish time.)
 
             The macOS builds are not yet Apple notarized. If macOS blocks the first launch, allow Manga Desk in System Settings → Privacy & Security.
           files: release-assets/*
