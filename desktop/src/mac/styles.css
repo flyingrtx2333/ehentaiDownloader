@@ -25,6 +25,9 @@
   --mac-glass-sidebar: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(246, 248, 253, 0.50) 100%);
   --mac-glass-sidebar-native: linear-gradient(180deg, rgba(255, 255, 255, 0.50) 0%, rgba(246, 248, 253, 0.36) 100%);
   --mac-glass-capsule: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(248, 250, 255, 0.64) 100%);
+  --mac-glass-capsule-opaque: rgba(250, 251, 254, 0.96);
+  --mac-topbar-solid: rgba(246, 248, 252, 0.97);
+  --mac-canvas-solid-tint: rgba(249, 250, 253, 0.94);
   --mac-glass-inspector: linear-gradient(180deg, rgba(255, 255, 255, 0.68) 0%, rgba(246, 248, 253, 0.58) 100%);
   --mac-glass-card: rgba(255, 255, 255, 0.78);
   --mac-glass-sheet: rgba(248, 249, 253, 0.88);
@@ -64,6 +67,9 @@
   --mac-glass-sidebar: linear-gradient(180deg, rgba(40, 44, 58, 0.54) 0%, rgba(28, 31, 42, 0.44) 100%);
   --mac-glass-sidebar-native: linear-gradient(180deg, rgba(36, 40, 52, 0.42) 0%, rgba(24, 27, 36, 0.30) 100%);
   --mac-glass-capsule: linear-gradient(180deg, rgba(52, 57, 74, 0.62) 0%, rgba(34, 38, 50, 0.52) 100%);
+  --mac-glass-capsule-opaque: rgba(38, 43, 56, 0.96);
+  --mac-topbar-solid: rgba(16, 18, 24, 0.97);
+  --mac-canvas-solid-tint: rgba(18, 20, 28, 0.95);
   --mac-glass-inspector: linear-gradient(180deg, rgba(38, 42, 54, 0.62) 0%, rgba(26, 29, 38, 0.52) 100%);
   --mac-glass-card: rgba(34, 38, 50, 0.68);
   --mac-glass-sheet: rgba(24, 27, 36, 0.86);
@@ -208,27 +214,27 @@ html, body, #root {
   box-shadow: var(--mac-rim-highlight);
 }
 .mac-shell.is-tauri .workspace {
-  background: var(--mac-canvas-native);
-  backdrop-filter: blur(22px) saturate(150%);
-  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  background: var(--mac-canvas-solid-tint);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 .mac-shell.inspector-open .workspace {
   margin-right: 0;
 }
 
-/* Floating Liquid Glass Toolbar (no solid strip / hard divider!) */
+/* Floating Toolbar — high-alpha opaque surfaces instead of live backdrop blur
+   over the scrolling grid (avoids re-blurring moving cards every scroll frame). */
 .mac-shell .topbar {
   height: 68px;
   padding: 12px 22px 6px;
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--mac-canvas-tint) 68%, transparent) 0%,
-    transparent 100%
-  );
+  background: var(--mac-topbar-solid);
   border-bottom: 0;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   pointer-events: none;
+}
+:root[data-theme='dark'] .mac-shell .topbar {
+  background: var(--mac-topbar-solid);
 }
 .mac-shell .topbar-leading > *,
 .mac-shell .topbar-center > *,
@@ -239,9 +245,9 @@ html, body, #root {
 .mac-shell .topbar h1 {
   padding: 7px 14px;
   border-radius: var(--radius-pill);
-  background: var(--mac-glass-capsule);
-  backdrop-filter: blur(26px) saturate(190%);
-  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  background: var(--mac-glass-capsule-opaque);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--mac-rim-inner);
   box-shadow: var(--mac-capsule-shadow);
   font-size: 15px;
@@ -252,9 +258,9 @@ html, body, #root {
 .mac-shell .topbar .glass-pill-btn,
 .mac-shell .topbar .toolbar-summary-pill {
   height: 36px;
-  background: var(--mac-glass-capsule);
-  backdrop-filter: blur(26px) saturate(190%);
-  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  background: var(--mac-glass-capsule-opaque);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--mac-rim-inner);
   box-shadow: var(--mac-capsule-shadow);
 }
@@ -280,7 +286,7 @@ html, body, #root {
   padding: 76px 24px 32px;
 }
 
-/* Elevated Liquid Glass Cards & Search Capsule */
+/* Elevated Cards & Search Capsule — opaque tint, no live blur inside scrollers */
 .mac-shell .search-capsule,
 .mac-shell .filter-drawer,
 .mac-shell .composer-card,
@@ -288,10 +294,17 @@ html, body, #root {
 .mac-shell .grouped-settings-card,
 .mac-shell .glass-select-menu,
 .mac-shell .empty-icon-badge {
-  backdrop-filter: blur(20px) saturate(170%);
-  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--mac-rim-inner);
   box-shadow: var(--mac-glass-shadow);
+}
+.mac-shell .search-capsule,
+.mac-shell .filter-drawer,
+.mac-shell .composer-card,
+.mac-shell .grouped-list,
+.mac-shell .grouped-settings-card {
+  background: var(--mac-glass-capsule-opaque);
 }
 .mac-shell .glass-select-menu {
   background: rgba(252, 253, 255, 0.97);
@@ -313,7 +326,7 @@ html, body, #root {
 .mac-shell .search-capsule {
   height: 50px;
   border-radius: 999px;
-  background: var(--mac-glass-capsule);
+  background: var(--mac-glass-capsule-opaque);
   box-shadow: var(--mac-capsule-shadow);
 }
 .mac-shell .filter-pill {
@@ -335,16 +348,16 @@ html, body, #root {
 .mac-shell .gallery-thumb {
   border-radius: 14px;
   border-color: var(--mac-rim-inner);
-  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06);
 }
 :root[data-theme='dark'] .mac-shell .gallery-thumb {
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
 }
 .mac-shell .gallery-card:hover .gallery-thumb {
-  box-shadow: 0 16px 34px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06);
 }
 :root[data-theme='dark'] .mac-shell .gallery-card:hover .gallery-thumb {
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.52);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
 }
 
 /* Floating Liquid Glass Inspector Drawer */

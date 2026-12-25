@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { FormEvent, memo, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, Compass,
   Copy, Download, FileOutput, Flame, FolderOpen, Globe, HardDrive, LoaderCircle, LogIn, LogOut,
@@ -96,7 +96,7 @@ function SvgProgressRing({ value, status }: { value: number; status: Task['statu
 
 type ThumbnailResult = { url: string; file?: string; dataUrl?: string }
 const THUMB_CACHE_LIMIT = 240
-const THUMB_CONCURRENCY = 12
+const THUMB_CONCURRENCY = 8
 const thumbCache = new Map<string, string>()
 let activeThumbFetches = 0
 const thumbQueue: Array<() => void> = []
@@ -104,12 +104,18 @@ const thumbQueue: Array<() => void> = []
 // stop trying direct first for new covers and go straight to the proxy engine.
 let consecutiveDirectCoverFails = 0
 
-function enqueueThumbFetch<T>(task: () => Promise<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
+function enqueueThumbFetch<T>(task: () => Promise<T>): { promise: Promise<T>; cancel: () => void } {
+  let cancelled = false
+  let started = false
+  let removeFromQueue: (() => void) | null = null
+  const promise = new Promise<T>((resolve, reject) => {
     const run = () => {
+      if (cancelled) return
+      started = true
       activeThumbFetches += 1
       task()
-        .then(resolve, reject)
+        .then((value) => { if (!cancelled) resolve(value) })
+        .catch((error) => { if (!cancelled) reject(error) })
         .finally(() => {
           activeThumbFetches -= 1
           const next = thumbQueue.shift()
@@ -117,8 +123,22 @@ function enqueueThumbFetch<T>(task: () => Promise<T>): Promise<T> {
         })
     }
     if (activeThumbFetches < THUMB_CONCURRENCY) run()
-    else thumbQueue.push(run)
+    else {
+      thumbQueue.push(run)
+      removeFromQueue = () => {
+        const idx = thumbQueue.indexOf(run)
+        if (idx >= 0) thumbQueue.splice(idx, 1)
+      }
+    }
   })
+  return {
+    promise,
+    cancel: () => {
+      if (cancelled) return
+      cancelled = true
+      if (!started && removeFromQueue) removeFromQueue()
+    },
+  }
 }
 
 function setThumbCache(key: string, dataUrl: string) {
@@ -170,7 +190,7 @@ function writeBrowseCache(key: string, data: GalleryListResult) {
   } catch { /* ignore quota errors */ }
 }
 
-function CoverImage({
+const CoverImage = memo(function CoverImage({
   src,
   alt,
   useProxy,
@@ -186,23 +206,36 @@ function CoverImage({
     : ''
   const rootRef = useRef<HTMLDivElement | null>(null)
   const directTimerRef = useRef<number | null>(null)
+  const nearRef = useRef(false)
   const [nearViewport, setNearViewport] = useState(() => typeof IntersectionObserver === 'undefined')
   const [stage, setStage] = useState<'direct' | 'engine'>(() => (
     useProxy && consecutiveDirectCoverFails >= 5 ? 'engine' : 'direct'
   ))
   const [retryTick, setRetryTick] = useState(0)
-  const [resolved, setResolved] = useState<string>(() => (
-    stage === 'direct' ? (src ?? '') : (src ? thumbCache.get(cacheKey) ?? '' : '')
+  const [engineUrl, setEngineUrl] = useState<string>(() => (
+    stage === 'engine' && src ? thumbCache.get(cacheKey) ?? '' : ''
   ))
-  const [loaded, setLoaded] = useState<boolean>(() => (
-    stage === 'engine' && Boolean(src && thumbCache.has(cacheKey))
-  ))
+  const [loadedSrc, setLoadedSrc] = useState('')
   const [failed, setFailed] = useState(false)
 
-  // Only queue covers that are close to the visible area so the first screen
-  // is not stuck behind dozens of off-screen thumbnails.
+  // Derived instead of effect-set state: switching src/stage never mounts an
+  // <img> only to unmount it on the next effect pass.
+  const resolved = !src
+    ? ''
+    : stage === 'direct'
+      ? (nearViewport ? src : '')
+      : engineUrl
+  const loaded = Boolean(resolved) && loadedSrc === resolved
+
+  useEffect(() => {
+    nearRef.current = nearViewport
+  }, [nearViewport])
+
+  // Only fetch covers close to the visible area. Once near, keep them mounted
+  // so scrolling back never causes an unload/reload flash.
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') {
+      nearRef.current = true
       setNearViewport(true)
       return
     }
@@ -210,75 +243,73 @@ function CoverImage({
     if (!node) return
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) {
+        nearRef.current = true
         setNearViewport(true)
         observer.disconnect()
       }
-    }, { rootMargin: '600px 0px' })
+    }, { rootMargin: '480px 0px' })
     observer.observe(node)
     return () => observer.disconnect()
   }, [src])
 
+  // Reset state only when the underlying cover URL actually changes (not on mount).
+  const prevCacheKeyRef = useRef(cacheKey)
+  useEffect(() => {
+    if (prevCacheKeyRef.current === cacheKey) return
+    prevCacheKeyRef.current = cacheKey
+    setFailed(false)
+    setEngineUrl('')
+    setStage(useProxy && consecutiveDirectCoverFails >= 5 ? 'engine' : 'direct')
+  }, [cacheKey, useProxy])
+
+  // Fall back to the Python engine only if a near-viewport direct load stalls
+  // for 15s. Loaded covers never fall back.
   useEffect(() => {
     if (directTimerRef.current !== null) {
       window.clearTimeout(directTimerRef.current)
       directTimerRef.current = null
     }
-    setFailed(false)
-    if (!src) {
-      setResolved('')
-      setLoaded(false)
-      return
-    }
-    if (stage === 'direct') {
-      if (!nearViewport) {
-        setResolved('')
-        setLoaded(false)
-        return
-      }
-      setResolved(src)
-      setLoaded(false)
-      // If WebView neither loads nor errors within 10s, fall back to engine.
-      directTimerRef.current = window.setTimeout(() => {
+    if (stage !== 'direct' || !src || !nearViewport || loaded) return
+    directTimerRef.current = window.setTimeout(() => {
+      directTimerRef.current = null
+      consecutiveDirectCoverFails += 1
+      if (nearRef.current) setStage('engine')
+    }, 15000)
+    return () => {
+      if (directTimerRef.current !== null) {
+        window.clearTimeout(directTimerRef.current)
         directTimerRef.current = null
-        consecutiveDirectCoverFails += 1
-        setStage('engine')
-      }, 10000)
-      return () => {
-        if (directTimerRef.current !== null) {
-          window.clearTimeout(directTimerRef.current)
-          directTimerRef.current = null
-        }
       }
     }
+  }, [stage, src, nearViewport, loaded, retryTick])
 
+  useEffect(() => {
+    if (stage !== 'engine' || !src || !nearViewport) return
     const cached = thumbCache.get(cacheKey)
     if (cached) {
-      setResolved(cached)
-      setLoaded(true)
-      return
-    }
-    if (!nearViewport) {
-      setResolved('')
-      setLoaded(false)
+      setEngineUrl(cached)
       return
     }
     let cancelled = false
-    setResolved('')
-    setLoaded(false)
-    void enqueueThumbFetch(() => engineRequest<ThumbnailResult>('thumbnail', { url: src, ...connection }, 25000))
+    const handle = enqueueThumbFetch(() => engineRequest<ThumbnailResult>('thumbnail', { url: src, ...connection }, 25000))
+    handle.promise
       .then((data) => {
+        if (cancelled) return
         const next = data?.file ? thumbnailUrl(data.file) : (data?.dataUrl ?? '')
         if (next) {
           setThumbCache(cacheKey, next)
-          if (!cancelled) setResolved(next)
-        } else if (!cancelled) {
+          setEngineUrl(next)
+        } else {
           setFailed(true)
         }
       })
       .catch(() => {
         if (!cancelled) setFailed(true)
       })
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+      handle.cancel()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src, stage, cacheKey, nearViewport, retryTick])
 
@@ -289,6 +320,7 @@ function CoverImage({
 
   const handleRetry = () => {
     setFailed(false)
+    setEngineUrl('')
     consecutiveDirectCoverFails = 0
     if (stage === 'direct') setRetryTick((n) => n + 1)
     else setStage('direct')
@@ -317,23 +349,17 @@ function CoverImage({
   }
   return (
     <div className="cover-frame" ref={rootRef}>
-      {!loaded && <div className="thumb-loading shimmer" aria-hidden="true" />}
       {resolved && (
         <img
           src={resolved}
           alt={alt}
           loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           className={loaded ? 'cover-img is-loaded' : 'cover-img'}
           onLoad={() => {
-            if (stage === 'direct') {
-              if (directTimerRef.current !== null) {
-                window.clearTimeout(directTimerRef.current)
-                directTimerRef.current = null
-              }
-              consecutiveDirectCoverFails = 0
-            }
-            setLoaded(true)
+            if (stage === 'direct') consecutiveDirectCoverFails = 0
+            setLoadedSrc(resolved)
           }}
           onError={() => {
             if (stage === 'direct') handleDirectFail()
@@ -343,7 +369,7 @@ function CoverImage({
       )}
     </div>
   )
-}
+})
 
 function TaskStatusIcon({ status }: { status: Task['status'] }) {
   if (status === 'running') return <span className="status-badge-icon running"><LoaderCircle size={14} className="spin" /></span>
@@ -563,10 +589,10 @@ export default function DesktopApp({
   const hasCookie = Boolean(settings.cookie.trim())
   const showInspector = (section === 'downloads' || section === 'history') && inspectorOpen
 
-  const connection = {
+  const connection = useMemo(() => ({
     site: settings.site, cookie: settings.cookie,
     proxy_host: effectiveProxyHost, proxy_port: effectiveProxyPort,
-  }
+  }), [settings.site, settings.cookie, effectiveProxyHost, effectiveProxyPort])
   const connectionRef = useRef(connection)
   connectionRef.current = connection
 
