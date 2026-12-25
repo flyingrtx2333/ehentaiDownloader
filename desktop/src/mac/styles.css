@@ -105,7 +105,7 @@ html, body, #root {
 
 .mac-shell {
   position: relative;
-  grid-template-columns: 228px minmax(0, 1fr);
+  grid-template-columns: 200px minmax(0, 1fr);
   gap: 0;
   padding: 0;
   background: var(--mac-window-ambient);
@@ -119,20 +119,20 @@ html, body, #root {
 }
 
 .mac-shell.inspector-open {
-  grid-template-columns: 228px minmax(0, 1fr) 304px;
+  grid-template-columns: 200px minmax(0, 1fr) 280px;
 }
 .mac-shell.sidebar-collapsed {
-  grid-template-columns: 88px minmax(0, 1fr);
+  grid-template-columns: 68px minmax(0, 1fr);
 }
 .mac-shell.sidebar-collapsed.inspector-open {
-  grid-template-columns: 88px minmax(0, 1fr) 304px;
+  grid-template-columns: 68px minmax(0, 1fr) 280px;
 }
 
 /* Floating Liquid Glass Sidebar */
 .mac-shell .sidebar {
-  margin: 12px 0 12px 12px;
-  padding: 12px 10px 10px;
-  border-radius: 20px;
+  margin: 8px 0 8px 8px;
+  padding: 8px;
+  border-radius: 16px;
   border: 1px solid var(--mac-rim-inner);
   background: var(--mac-glass-sidebar);
   backdrop-filter: blur(34px) saturate(195%);
@@ -145,35 +145,37 @@ html, body, #root {
 
 /* Clears native macOS overlay traffic lights at (20, 24) */
 .mac-shell .sidebar-drag-top {
-  min-height: 30px;
-  margin-bottom: 10px;
+  min-height: 26px;
+  margin-bottom: 2px;
   padding-left: 62px;
 }
 .mac-shell.sidebar-collapsed .sidebar-drag-top {
   padding-left: 0;
-  padding-top: 26px;
-  min-height: 56px;
+  padding-top: 0;
+  min-height: 34px;
 }
 .mac-shell.sidebar-collapsed .sidebar-toggle {
   display: none;
 }
 
 .mac-shell .brand {
-  padding: 2px 8px 16px;
+  padding: 2px 6px 10px;
+  gap: 8px;
 }
 .mac-shell .brand.compact {
-  padding: 2px 0 16px;
+  padding: 2px 0 10px;
 }
 .mac-shell .brand-mark {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
 }
 
 .mac-shell .nav-item {
-  border-radius: 11px;
-  min-height: 35px;
-  font-size: 13px;
+  border-radius: 9px;
+  min-height: 31px;
+  padding: 0 9px;
+  font-size: 12.5px;
 }
 .mac-shell .nav-item.active {
   background: var(--mac-glass-capsule);
@@ -196,19 +198,22 @@ html, body, #root {
 }
 
 .mac-shell .sidebar-status-card {
-  border-radius: 13px;
+  padding: 6px 9px;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.28);
   border-color: var(--mac-rim-inner);
   box-shadow: inset 0 1px 0 var(--mac-rim-outer);
 }
+.mac-shell .conn-copy strong { font-size: 11px; }
+.mac-shell .conn-copy span { font-size: 10px; }
 :root[data-theme='dark'] .mac-shell .sidebar-status-card {
   background: rgba(255, 255, 255, 0.055);
 }
 
 /* Main Content Stage — scrolls seamlessly underneath floating glass toolbar capsules */
 .mac-shell .workspace {
-  margin: 12px 12px 12px 12px;
-  border-radius: 20px;
+  margin: 8px 8px 8px 8px;
+  border-radius: 16px;
   background: var(--mac-canvas-tint);
   border: 1px solid var(--mac-rim-inner);
   box-shadow: var(--mac-rim-highlight);
@@ -222,13 +227,12 @@ html, body, #root {
   margin-right: 0;
 }
 
-/* Floating Toolbar — high-alpha opaque surfaces instead of live backdrop blur
-   over the scrolling grid (avoids re-blurring moving cards every scroll frame). */
+/* Slim native-style toolbar — solid surface, no live blur over scrolling cards */
 .mac-shell .topbar {
-  height: 68px;
-  padding: 12px 22px 6px;
+  height: 50px;
+  padding: 8px 14px;
   background: var(--mac-topbar-solid);
-  border-bottom: 0;
+  border-bottom: 1px solid var(--border-subtle);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   pointer-events: none;
@@ -236,54 +240,65 @@ html, body, #root {
 :root[data-theme='dark'] .mac-shell .topbar {
   background: var(--mac-topbar-solid);
 }
-.mac-shell .topbar-leading > *,
+.mac-shell .topbar-leading,
 .mac-shell .topbar-center > *,
 .mac-shell .topbar-actions > * {
   pointer-events: auto;
 }
+.mac-shell .topbar-leading {
+  align-self: stretch;
+}
 
 .mac-shell .topbar h1 {
-  padding: 7px 14px;
-  border-radius: var(--radius-pill);
-  background: var(--mac-glass-capsule-opaque);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  border: 1px solid var(--mac-rim-inner);
-  box-shadow: var(--mac-capsule-shadow);
-  font-size: 15px;
+  padding: 0 2px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  font-size: 14px;
   font-weight: 660;
+  letter-spacing: -0.015em;
 }
 
-.mac-shell .topbar .segmented-glass,
+.mac-shell .topbar .segmented-glass {
+  height: 30px;
+  background: var(--bg-seg-track);
+  border: 1px solid var(--mac-rim-inner);
+  box-shadow: none;
+}
 .mac-shell .topbar .glass-pill-btn,
 .mac-shell .topbar .toolbar-summary-pill {
-  height: 36px;
+  height: 30px;
   background: var(--mac-glass-capsule-opaque);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   border: 1px solid var(--mac-rim-inner);
-  box-shadow: var(--mac-capsule-shadow);
+  box-shadow: 0 1px 2px rgba(24, 39, 75, 0.05);
+}
+.mac-shell .topbar .glass-pill-btn.icon-only {
+  width: 30px;
+}
+.mac-shell .topbar .toolbar-summary-pill {
+  height: 26px;
+  font-size: 11.5px;
 }
 .mac-shell .topbar .glass-pill-btn.active {
-  background: color-mix(in srgb, var(--accent) 16%, var(--mac-glass-card));
-  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
-  box-shadow:
-    0 8px 24px color-mix(in srgb, var(--accent) 14%, transparent),
-    inset 0 1px 0 var(--mac-rim-outer);
+  background: color-mix(in srgb, var(--accent) 14%, var(--mac-glass-card));
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  box-shadow: none;
 }
 :root[data-theme='dark'] .mac-shell .topbar .glass-pill-btn.active {
   background: color-mix(in srgb, var(--accent) 24%, rgba(255, 255, 255, 0.08));
   border-color: color-mix(in srgb, var(--accent) 44%, transparent);
-  box-shadow:
-    0 8px 22px rgba(0, 0, 0, 0.34),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  box-shadow: none;
 }
 .mac-shell .topbar .segmented-glass .seg-item {
-  height: 28px;
+  height: 24px;
+  padding: 0 11px;
+  font-size: 12px;
 }
 
 .mac-shell .workspace-scroll {
-  padding: 76px 24px 32px;
+  padding: 60px 18px 22px;
 }
 
 /* Elevated Cards & Search Capsule — opaque tint, no live blur inside scrollers */
@@ -324,10 +339,13 @@ html, body, #root {
 }
 
 .mac-shell .search-capsule {
-  height: 50px;
-  border-radius: 999px;
+  height: 38px;
+  border-radius: 11px;
   background: var(--mac-glass-capsule-opaque);
-  box-shadow: var(--mac-capsule-shadow);
+  box-shadow: 0 1px 3px rgba(24, 39, 75, 0.05);
+}
+.mac-shell .filter-pill {
+  height: 26px;
 }
 .mac-shell .filter-pill {
   background: var(--mac-glass-capsule);
@@ -346,9 +364,9 @@ html, body, #root {
 }
 
 .mac-shell .gallery-thumb {
-  border-radius: 14px;
+  border-radius: 10px;
   border-color: var(--mac-rim-inner);
-  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
 }
 :root[data-theme='dark'] .mac-shell .gallery-thumb {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
@@ -362,9 +380,9 @@ html, body, #root {
 
 /* Floating Liquid Glass Inspector Drawer */
 .mac-shell .inspector {
-  margin: 12px 12px 12px 12px;
-  padding: 16px 14px 14px;
-  border-radius: 20px;
+  margin: 8px 8px 8px 8px;
+  padding: 12px;
+  border-radius: 16px;
   border: 1px solid var(--mac-rim-inner);
   background: var(--mac-glass-inspector);
   backdrop-filter: blur(32px) saturate(190%);
@@ -439,10 +457,10 @@ html, body, #root {
 
 /* Narrow Mac Window polish */
 @media (max-width: 1020px) {
-  .mac-shell { grid-template-columns: 196px minmax(0, 1fr); }
-  .mac-shell.inspector-open { grid-template-columns: 196px minmax(0, 1fr) 264px; }
-  .mac-shell.sidebar-collapsed { grid-template-columns: 88px minmax(0, 1fr); }
-  .mac-shell.sidebar-collapsed.inspector-open { grid-template-columns: 88px minmax(0, 1fr) 264px; }
-  .mac-shell .workspace-scroll { padding: 74px 18px 28px; }
-  .mac-shell .topbar { padding: 12px 16px 6px; }
+  .mac-shell { grid-template-columns: 176px minmax(0, 1fr); }
+  .mac-shell.inspector-open { grid-template-columns: 176px minmax(0, 1fr) 248px; }
+  .mac-shell.sidebar-collapsed { grid-template-columns: 64px minmax(0, 1fr); }
+  .mac-shell.sidebar-collapsed.inspector-open { grid-template-columns: 64px minmax(0, 1fr) 248px; }
+  .mac-shell .workspace-scroll { padding: 58px 14px 18px; }
+  .mac-shell .topbar { padding: 8px 12px; }
 }

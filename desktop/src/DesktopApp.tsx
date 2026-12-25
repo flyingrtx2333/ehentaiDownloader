@@ -1343,7 +1343,6 @@ export default function DesktopApp({
         <Brand subtitle={settings.site === 'ex-hentai' ? 'ExHentai' : 'E-Hentai'} compact={sidebarCollapsed} />
 
         <nav className="sidebar-nav">
-          {!sidebarCollapsed && <span className="sidebar-group-label">导航</span>}
           {primaryNav.map(([key, Icon, label]) => (
             <button
               key={key}
@@ -1540,7 +1539,7 @@ export default function DesktopApp({
                   <Clock3 size={12} />历史
                 </span>
                 {searchHistory.length === 0 ? (
-                  <span className="search-history-empty">暂无搜索历史，搜索一次后会自动保留在这里；点击标签即可填入搜索框</span>
+                  <span className="search-history-empty">暂无历史，搜索后自动记录；点击标签填入</span>
                 ) : (
                   <>
                     <div className="search-history-list" role="group" aria-label="搜索历史标签">
