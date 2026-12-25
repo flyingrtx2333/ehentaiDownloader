@@ -6,7 +6,7 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "python-engine/manga-engine.exe": "manga-engine/manga-engine.exe"
+      "python-engine/manga-engine": "manga-engine"
     }
   }
 }

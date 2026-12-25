@@ -52,7 +52,7 @@ jobs:
       - name: Stub bundled engine for Tauri resource check
         # tauri-build validates every resource path from tauri.macos.conf.json;
         # the real PyInstaller engine is only produced by the release workflow.
-        run: mkdir -p desktop/src-tauri/python-engine && touch desktop/src-tauri/python-engine/manga-engine
+        run: mkdir -p desktop/src-tauri/python-engine/manga-engine
       - name: Run Rust tests
         working-directory: desktop/src-tauri
         run: cargo test

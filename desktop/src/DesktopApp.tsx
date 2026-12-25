@@ -32,6 +32,7 @@ type LoadBrowseOptions = {
   cursor?: string | null
   stack?: (string | null)[]
   index?: number
+  force?: boolean
 }
 type ThemeMode = 'system' | 'light' | 'dark'
 type TaskFilter = 'all' | 'running' | 'completed' | 'failed'
@@ -95,10 +96,13 @@ function SvgProgressRing({ value, status }: { value: number; status: Task['statu
 
 type ThumbnailResult = { url: string; file?: string; dataUrl?: string }
 const THUMB_CACHE_LIMIT = 240
-const THUMB_CONCURRENCY = 8
+const THUMB_CONCURRENCY = 12
 const thumbCache = new Map<string, string>()
 let activeThumbFetches = 0
 const thumbQueue: Array<() => void> = []
+// Circuit breaker: when several direct WebView loads in a row fail or stall,
+// stop trying direct first for new covers and go straight to the proxy engine.
+let consecutiveDirectCoverFails = 0
 
 function enqueueThumbFetch<T>(task: () => Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -126,16 +130,32 @@ function setThumbCache(key: string, dataUrl: string) {
 }
 
 const BROWSE_CACHE_TTL = 5 * 60 * 1000
-const browseCache = new Map<string, { at: number; data: GalleryListResult }>()
+const BROWSE_CACHE_STALE_LIMIT = 24 * 60 * 60 * 1000
+const BROWSE_STORAGE_KEY = 'manga-desk.popular.cache'
+type BrowseCacheEntry = { at: number; data: GalleryListResult }
+const browseCache = new Map<string, BrowseCacheEntry>()
 
-function readBrowseCache(key: string): GalleryListResult | null {
-  const entry = browseCache.get(key)
+function readBrowseCache(key: string, includeStale = false): BrowseCacheEntry | null {
+  let entry = browseCache.get(key) ?? null
+  if (!entry) {
+    try {
+      const raw = localStorage.getItem(BROWSE_STORAGE_KEY)
+      if (raw) {
+        const stored = JSON.parse(raw) as { key?: string; at?: number; data?: GalleryListResult }
+        if (stored.key === key && typeof stored.at === 'number' && stored.data?.galleries) {
+          entry = { at: stored.at, data: stored.data }
+          browseCache.set(key, entry)
+        }
+      }
+    } catch { /* ignore storage errors */ }
+  }
   if (!entry) return null
-  if (Date.now() - entry.at > BROWSE_CACHE_TTL) {
+  const limit = includeStale ? BROWSE_CACHE_STALE_LIMIT : BROWSE_CACHE_TTL
+  if (Date.now() - entry.at > limit) {
     browseCache.delete(key)
     return null
   }
-  return entry.data
+  return entry
 }
 
 function writeBrowseCache(key: string, data: GalleryListResult) {
@@ -143,7 +163,11 @@ function writeBrowseCache(key: string, data: GalleryListResult) {
     const oldest = browseCache.keys().next().value
     if (oldest) browseCache.delete(oldest)
   }
-  browseCache.set(key, { at: Date.now(), data })
+  const entry = { at: Date.now(), data }
+  browseCache.set(key, entry)
+  try {
+    localStorage.setItem(BROWSE_STORAGE_KEY, JSON.stringify({ key, ...entry }))
+  } catch { /* ignore quota errors */ }
 }
 
 function CoverImage({
@@ -157,29 +181,27 @@ function CoverImage({
   useProxy: boolean
   connection: { site: SiteId; cookie: string; proxy_host: string; proxy_port: string }
 }) {
-  const cacheKey = useProxy && src
+  const cacheKey = src
     ? `${connection.site}|${connection.proxy_host}:${connection.proxy_port}|${src}`
     : ''
   const rootRef = useRef<HTMLDivElement | null>(null)
-  const [nearViewport, setNearViewport] = useState(() => !useProxy)
-  const [resolved, setResolved] = useState<string>(() => {
-    if (!src) return ''
-    if (useProxy) return thumbCache.get(cacheKey) ?? ''
-    return src
-  })
-  const [loaded, setLoaded] = useState<boolean>(() => {
-    if (!src) return false
-    return useProxy ? thumbCache.has(cacheKey) : false
-  })
+  const directTimerRef = useRef<number | null>(null)
+  const [nearViewport, setNearViewport] = useState(() => typeof IntersectionObserver === 'undefined')
+  const [stage, setStage] = useState<'direct' | 'engine'>(() => (
+    useProxy && consecutiveDirectCoverFails >= 5 ? 'engine' : 'direct'
+  ))
+  const [retryTick, setRetryTick] = useState(0)
+  const [resolved, setResolved] = useState<string>(() => (
+    stage === 'direct' ? (src ?? '') : (src ? thumbCache.get(cacheKey) ?? '' : '')
+  ))
+  const [loaded, setLoaded] = useState<boolean>(() => (
+    stage === 'engine' && Boolean(src && thumbCache.has(cacheKey))
+  ))
   const [failed, setFailed] = useState(false)
 
   // Only queue covers that are close to the visible area so the first screen
   // is not stuck behind dozens of off-screen thumbnails.
   useEffect(() => {
-    if (!useProxy) {
-      setNearViewport(true)
-      return
-    }
     if (typeof IntersectionObserver === 'undefined') {
       setNearViewport(true)
       return
@@ -191,23 +213,44 @@ function CoverImage({
         setNearViewport(true)
         observer.disconnect()
       }
-    }, { rootMargin: '480px 0px' })
+    }, { rootMargin: '600px 0px' })
     observer.observe(node)
     return () => observer.disconnect()
-  }, [useProxy, src])
+  }, [src])
 
   useEffect(() => {
+    if (directTimerRef.current !== null) {
+      window.clearTimeout(directTimerRef.current)
+      directTimerRef.current = null
+    }
     setFailed(false)
     if (!src) {
       setResolved('')
       setLoaded(false)
       return
     }
-    if (!useProxy) {
+    if (stage === 'direct') {
+      if (!nearViewport) {
+        setResolved('')
+        setLoaded(false)
+        return
+      }
       setResolved(src)
       setLoaded(false)
-      return
+      // If WebView neither loads nor errors within 10s, fall back to engine.
+      directTimerRef.current = window.setTimeout(() => {
+        directTimerRef.current = null
+        consecutiveDirectCoverFails += 1
+        setStage('engine')
+      }, 10000)
+      return () => {
+        if (directTimerRef.current !== null) {
+          window.clearTimeout(directTimerRef.current)
+          directTimerRef.current = null
+        }
+      }
     }
+
     const cached = thumbCache.get(cacheKey)
     if (cached) {
       setResolved(cached)
@@ -222,7 +265,7 @@ function CoverImage({
     let cancelled = false
     setResolved('')
     setLoaded(false)
-    void enqueueThumbFetch(() => engineRequest<ThumbnailResult>('thumbnail', { url: src, ...connection }))
+    void enqueueThumbFetch(() => engineRequest<ThumbnailResult>('thumbnail', { url: src, ...connection }, 25000))
       .then((data) => {
         const next = data?.file ? thumbnailUrl(data.file) : (data?.dataUrl ?? '')
         if (next) {
@@ -237,17 +280,38 @@ function CoverImage({
       })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src, useProxy, cacheKey, nearViewport])
+  }, [src, stage, cacheKey, nearViewport, retryTick])
+
+  const handleDirectFail = () => {
+    consecutiveDirectCoverFails += 1
+    setStage('engine')
+  }
+
+  const handleRetry = () => {
+    setFailed(false)
+    consecutiveDirectCoverFails = 0
+    if (stage === 'direct') setRetryTick((n) => n + 1)
+    else setStage('direct')
+  }
 
   if (!src || failed) {
     return (
       <div
         ref={rootRef}
         className="thumb-placeholder"
-        title={src ? '封面无法加载：ehgt.org 可能无法直连，请在偏好设置开启代理后重试。' : undefined}
+        title={src ? '封面无法加载，点击重试' : undefined}
       >
         <BookOpen size={22} />
-        <span>{src ? '封面无法加载' : '暂无封面'}</span>
+        <span>{src ? '封面加载失败' : '暂无封面'}</span>
+        {src && (
+          <button
+            type="button"
+            className="glass-pill-button compact"
+            onClick={(event) => { event.stopPropagation(); handleRetry() }}
+          >
+            重试
+          </button>
+        )}
       </div>
     )
   }
@@ -261,8 +325,20 @@ function CoverImage({
           loading="lazy"
           referrerPolicy="no-referrer"
           className={loaded ? 'cover-img is-loaded' : 'cover-img'}
-          onLoad={() => setLoaded(true)}
-          onError={() => setFailed(true)}
+          onLoad={() => {
+            if (stage === 'direct') {
+              if (directTimerRef.current !== null) {
+                window.clearTimeout(directTimerRef.current)
+                directTimerRef.current = null
+              }
+              consecutiveDirectCoverFails = 0
+            }
+            setLoaded(true)
+          }}
+          onError={() => {
+            if (stage === 'direct') handleDirectFail()
+            else setFailed(true)
+          }}
         />
       )}
     </div>
@@ -537,6 +613,7 @@ export default function DesktopApp({
   useEffect(() => {
     if (!nativeRuntime) return
     let unlisten: (() => void) | undefined
+    let disposed = false
     void import('@tauri-apps/api/event').then(({ listen }) => listen<BridgeEvent>('task-event', (event) => {
       const payload = event.payload
       if (payload.type === 'log' && payload.message) setLogs((items) => [...items.slice(-199), payload.message!])
@@ -564,8 +641,14 @@ export default function DesktopApp({
         }
         return task
       }))
-    }).then((fn) => { unlisten = fn }))
-    return () => unlisten?.()
+    }).then((fn) => {
+      if (disposed) fn()
+      else unlisten = fn
+    }))
+    return () => {
+      disposed = true
+      unlisten?.()
+    }
   }, [nativeRuntime])
 
   useEffect(() => {
@@ -829,6 +912,8 @@ export default function DesktopApp({
     setBrowseLoading(true)
     setBrowseError('')
 
+    let displayedCached = false
+    let popularCacheKey = ''
     try {
       let action: 'popular' | 'search' | 'favorites'
       let payload: Record<string, unknown>
@@ -859,22 +944,28 @@ export default function DesktopApp({
         payload = { favcat: Number(fav) || 0, cursor, ...connection }
       }
 
-      const popularCacheKey = action === 'popular'
+      popularCacheKey = action === 'popular'
         ? `popular|${connection.site}|${connection.cookie}|${connection.proxy_host}:${connection.proxy_port}`
         : ''
       if (popularCacheKey) {
-        const cached = readBrowseCache(popularCacheKey)
+        const cached = readBrowseCache(popularCacheKey, true)
         if (cached) {
-          setResults(cached.galleries)
-          setNextCursor(cached.nextCursor)
-          setTotalText(cached.totalText ?? '')
+          setResults(cached.data.galleries)
+          setNextCursor(cached.data.nextCursor)
+          setTotalText(cached.data.totalText ?? '')
           setCursors(stack)
           setCursorIndex(index)
-          return
+          displayedCached = true
+          // Fresh cache (< 5 min) serves instantly without a network round trip;
+          // stale cache renders immediately while refreshing in background.
+          if (!options.force && Date.now() - cached.at <= BROWSE_CACHE_TTL) {
+            setBrowseLoading(false)
+            return
+          }
         }
       }
 
-      const data = await engineRequest<GalleryListResult>(action, payload)
+      const data = await engineRequest<GalleryListResult>(action, payload, 22000)
       if (browseRequest.current !== token) return
       if (popularCacheKey) writeBrowseCache(popularCacheKey, data)
       setResults(data.galleries)
@@ -885,11 +976,13 @@ export default function DesktopApp({
     } catch (error) {
       if (browseRequest.current !== token) return
       setBrowseError(errorMessage(error))
-      setResults([])
-      setNextCursor(null)
-      setTotalText('')
-      setCursors([null])
-      setCursorIndex(0)
+      if (!displayedCached) {
+        setResults([])
+        setNextCursor(null)
+        setTotalText('')
+        setCursors([null])
+        setCursorIndex(0)
+      }
     } finally {
       if (browseRequest.current === token) setBrowseLoading(false)
     }
@@ -1291,7 +1384,7 @@ export default function DesktopApp({
               <button
                 type="button"
                 className="glass-pill-btn icon-only"
-                onClick={() => void loadBrowse({ cursor: cursors[cursorIndex], stack: cursors, index: cursorIndex })}
+                onClick={() => void loadBrowse({ cursor: cursors[cursorIndex], stack: cursors, index: cursorIndex, force: true })}
                 disabled={browseLoading}
                 aria-label="刷新当前列表"
                 title="刷新"
@@ -1467,7 +1560,7 @@ export default function DesktopApp({
                     <button type="button" className="glass-pill-btn compact" onClick={() => setSection('settings')}>
                       检查代理设置
                     </button>
-                    <button type="button" className="primary-pill-button compact" onClick={() => void loadBrowse({ cursor: cursors[cursorIndex], stack: cursors, index: cursorIndex })}>
+                    <button type="button" className="primary-pill-button compact" onClick={() => void loadBrowse({ cursor: cursors[cursorIndex], stack: cursors, index: cursorIndex, force: true })}>
                       <RefreshCw size={13} />重试
                     </button>
                   </div>

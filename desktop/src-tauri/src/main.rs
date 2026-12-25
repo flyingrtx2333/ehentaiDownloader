@@ -99,9 +99,15 @@ fn locate_engine(app: &AppHandle) -> Result<Engine, String> {
     if !cfg!(debug_assertions) {
         if let Ok(resource_dir) = app.path().resource_dir() {
             let engine_name = if cfg!(target_os = "windows") { "manga-engine.exe" } else { "manga-engine" };
-            let packaged = resource_dir.join("manga-engine").join(engine_name);
-            if packaged.exists() {
-                return Ok(Engine::Frozen(packaged));
+            // PyInstaller --onedir unpacks to <resources>/manga-engine/<exe>
+            // alongside its _internal folder; tolerate a nested bundle dir too.
+            for packaged in [
+                resource_dir.join("manga-engine").join(engine_name),
+                resource_dir.join("manga-engine").join("manga-engine").join(engine_name),
+            ] {
+                if packaged.is_file() {
+                    return Ok(Engine::Frozen(packaged));
+                }
             }
         }
     }
@@ -524,7 +530,23 @@ fn main() {
                     );
                 }
             }
-            let _ = app;
+            // Prewarm the Python engine at launch so its import/startup cost
+            // overlaps with the window and frontend boot instead of stalling
+            // the first browse or download request.
+            let handle = app.handle().clone();
+            let shared = handle.state::<SharedState>().0.clone();
+            thread::spawn(move || {
+                if let Ok(mut guard) = shared.lock() {
+                    if guard.worker.is_none() {
+                        if let Err(error) = spawn_worker(&handle, &shared, &mut guard) {
+                            let _ = handle.emit("task-event", json!({
+                                "type": "log",
+                                "message": format!("引擎预启动失败：{error}")
+                            }));
+                        }
+                    }
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

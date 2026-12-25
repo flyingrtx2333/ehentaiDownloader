@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import re
+import time
 from html import unescape
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
@@ -373,6 +374,8 @@ def extract_image_url(html_text: str) -> Optional[str]:
 
 ALLOWED_THUMB_DOMAINS = ("ehgt.org", "e-hentai.org", "exhentai.org")
 MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024
+DEFAULT_TIMEOUT = (5, 10)  # (connect seconds, socket read seconds)
+DEFAULT_TOTAL_TIMEOUT = 20.0  # hard wall-clock budget for one HTTP response
 
 
 def is_allowed_thumbnail_url(url: str) -> bool:
@@ -390,23 +393,58 @@ class EhClient:
                  site: str = "e-hentai", cookie: str = ""):
         self.site = site if site in SITE_BASES else "e-hentai"
         self.base_url = base_url_for(self.site)
+        self.proxy_host = (proxy_host or "").strip()
+        self.proxy_port = proxy_port
+        self._raw_cookie = cookie or ""
+        # Set to False once the proxy refuses connections so later requests go
+        # straight to direct access instead of failing on a dead proxy port.
+        self._proxy_refused = False
         self.headers = {
             "User-Agent": USER_AGENT,
             "accept": "text/html",
             "cache-control": "no-cache",
         }
-        self.session = requests.Session()
-        # Keep-alive connection pool sized for the desktop worker, which fans
-        # out several thumbnail requests at once against the same session.
-        adapter = HTTPAdapter(pool_connections=8, pool_maxsize=16)
-        self.session.mount("https://", adapter)
-        self.session.mount("http://", adapter)
-        self.session.proxies = build_proxies(proxy_host, proxy_port)
-        if not self.session.proxies:
-            self.session.trust_env = False
-        cookies = parse_cookie_header(cookie)
+        self.session = self._build_session(
+            use_proxy=bool(self.proxy_host), pool_maxsize=16,
+        )
+        # Lazily created dedicated pools: thumbnails never compete for page
+        # connections, and direct fallback never mutates the main session.
+        self._direct_session: Optional[requests.Session] = None
+        self._thumb_session: Optional[requests.Session] = None
+
+    def _build_session(self, use_proxy: bool, pool_maxsize: int) -> requests.Session:
+        session = requests.Session()
+        adapter = HTTPAdapter(pool_connections=8, pool_maxsize=pool_maxsize)
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
+        if use_proxy and self.proxy_host:
+            session.proxies = build_proxies(self.proxy_host, self.proxy_port)
+        else:
+            session.trust_env = False
+        cookies = parse_cookie_header(self._raw_cookie)
         if cookies:
-            self.session.cookies.update(cookies)
+            session.cookies.update(cookies)
+        return session
+
+    def _proxy_active(self) -> bool:
+        return bool(self.proxy_host) and not self._proxy_refused
+
+    def _get_session(self, kind: str) -> requests.Session:
+        """kind: 'page', 'thumb', 'direct' or 'direct-thumb'."""
+        wants_direct = kind.startswith("direct") or not self._proxy_active()
+        if kind.endswith("thumb"):
+            if self._thumb_session is None or (
+                self._thumb_session.proxies and wants_direct
+            ):
+                self._thumb_session = self._build_session(
+                    use_proxy=not wants_direct, pool_maxsize=32,
+                )
+            return self._thumb_session
+        if wants_direct:
+            if self._direct_session is None:
+                self._direct_session = self._build_session(use_proxy=False, pool_maxsize=16)
+            return self._direct_session
+        return self.session
 
     def complete_login(self, raw_cookie: str = "") -> dict[str, Any]:
         """Validate browser-obtained login cookies and refresh ``igneous``.
@@ -453,13 +491,68 @@ class EhClient:
             raise EhError("登录状态无效，请重新登录。")
         return {"cookie": format_cookie_header(picked), "site": self.site}
 
-    def _fetch(self, url: str, timeout: int = 15) -> requests.Response:
-        try:
-            return self.session.get(url, headers=self.headers, timeout=timeout, allow_redirects=True)
-        except requests.RequestException as exc:
-            raise EhError(f"网络请求失败：{exc}") from exc
+    def _fetch_once(self, session: requests.Session, url: str,
+                    headers: dict[str, str], timeout: Any,
+                    total_timeout: float) -> requests.Response:
+        """GET with a hard wall-clock budget on top of socket timeouts.
 
-    def _get(self, url: str, timeout: int = 15) -> requests.Response:
+        ``requests`` read timeouts apply per socket chunk, so a slow-trickling
+        proxy can hold a request open for minutes.  Streaming and buffering the
+        body here lets us abort once ``total_timeout`` elapses while still
+        returning a normal buffered ``Response`` (``.text`` works as usual).
+        """
+        start = time.monotonic()
+        response = session.get(
+            url, headers=headers, timeout=timeout, allow_redirects=True, stream=True,
+        )
+        try:
+            chunks: list[bytes] = []
+            for chunk in response.iter_content(chunk_size=65536):
+                if time.monotonic() - start > total_timeout:
+                    raise requests.ReadTimeout(f"总耗时超过 {total_timeout:.0f}s")
+                if chunk:
+                    chunks.append(chunk)
+            response._content = b"".join(chunks)
+            response._content_consumed = True
+        finally:
+            response.close()
+        return response
+
+    def _fetch(self, url: str, timeout: Any = DEFAULT_TIMEOUT, *,
+               headers: Optional[dict[str, str]] = None,
+               total_timeout: float = DEFAULT_TOTAL_TIMEOUT,
+               kind: str = "page") -> requests.Response:
+        use_headers = headers if headers is not None else self.headers
+        use_proxy = self._proxy_active()
+        if use_proxy:
+            # Proxy -> direct fallback on the second attempt; proxy once more
+            # at the end in case the first hiccup was transient.
+            plan = [kind, f"direct-{kind}" if kind != "page" else "direct", kind]
+        else:
+            plan = [kind, kind]
+
+        last_error: Optional[Exception] = None
+        for attempt, session_kind in enumerate(plan):
+            session = self._get_session(session_kind)
+            try:
+                return self._fetch_once(session, url, use_headers, timeout, total_timeout)
+            except requests.RequestException as exc:
+                last_error = exc
+                logger.warning(f"Fetch attempt {attempt + 1} failed ({session_kind}) for {url}: {exc}")
+                if use_proxy and isinstance(
+                    exc, (requests.exceptions.ProxyError, requests.exceptions.ConnectTimeout,
+                          requests.exceptions.ConnectionError),
+                ):
+                    # Local proxy port unreachable: stop routing new requests
+                    # through it for the rest of this client profile's life.
+                    self._proxy_refused = True
+                    use_proxy = False
+                    logger.warning("代理连接被拒绝，后续请求自动回退直连。")
+                if attempt < len(plan) - 1:
+                    time.sleep(0.3 * (attempt + 1))
+        raise EhError(f"网络请求失败或超时：{last_error}") from last_error
+
+    def _get(self, url: str, timeout: Any = DEFAULT_TIMEOUT) -> requests.Response:
         response = self._fetch(url, timeout)
         text = response.text or ""
         # Galleries flagged "Offensive For Everyone" return a Content Warning
@@ -497,8 +590,12 @@ class EhClient:
         return result
 
     def popular(self) -> dict[str, Any]:
-        """Return the site's current popular/recommended galleries."""
-        result = self._list_page("/popular", {"inline_set": "dm_l"})
+        """Return the site's current popular/recommended galleries.
+
+        ``/popular`` answers 200 directly; ``/popular?inline_set=dm_l`` causes a
+        302 redirect back to ``/popular`` and wastes a full round trip.
+        """
+        result = self._list_page("/popular", {})
         result["nextCursor"] = None
         result["prevCursor"] = None
         return result
@@ -569,11 +666,14 @@ class EhClient:
         if image_url.startswith("//"):
             image_url = f"https:{image_url}"
         try:
-            response = self.session.get(
-                image_url, headers={**self.headers, "Referer": self.base_url + "/", "accept": "image/*"},
-                timeout=30,
+            response = self._fetch(
+                image_url,
+                timeout=(5, 15),
+                headers={**self.headers, "Referer": self.base_url + "/", "accept": "image/*"},
+                total_timeout=60.0,
+                kind="thumb",
             )
-        except requests.RequestException as exc:
+        except EhError as exc:
             raise EhError(f"图片下载失败：{exc}") from exc
         if response.status_code >= 400 or not response.content:
             raise EhError(f"图片下载失败：状态码 {response.status_code}")
@@ -595,16 +695,18 @@ class EhClient:
         if not is_allowed_thumbnail_url(target):
             raise EhError("缩略图地址不受支持。")
         try:
-            response = self.session.get(
+            response = self._fetch(
                 target,
+                timeout=(4, 10),
                 headers={
                     "User-Agent": USER_AGENT,
                     "accept": "image/*",
                     "Referer": self.base_url + "/",
                 },
-                timeout=15,
+                total_timeout=14.0,
+                kind="thumb",
             )
-        except requests.RequestException as exc:
+        except EhError as exc:
             raise EhError(f"缩略图下载失败：{exc}") from exc
         if response.status_code >= 400 or not response.content:
             raise EhError(f"缩略图下载失败：状态码 {response.status_code}")

@@ -161,7 +161,11 @@ class LibraryService:
     def _store_thumbnail(self, cache_file: Path, content: bytes) -> bool:
         try:
             self._thumb_cache_dir.mkdir(parents=True, exist_ok=True)
-            temp_file = cache_file.with_suffix(".tmp")
+            # Unique temp name per thread so concurrent writes never clobber
+            # the same staging file.
+            temp_file = cache_file.with_name(
+                f"{cache_file.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+            )
             temp_file.write_bytes(content)
             os.replace(temp_file, cache_file)
         except OSError:

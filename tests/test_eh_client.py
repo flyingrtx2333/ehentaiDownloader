@@ -448,5 +448,82 @@ class LibraryServiceTests(unittest.TestCase):
             LibraryService(client_factory=self.FakeClient).handle("download", {})
 
 
+class NetworkResilienceTests(unittest.TestCase):
+    def test_popular_requests_path_without_redirecting_query(self):
+        client = EhClient(proxy_host="", proxy_port=7890)
+        with unittest.mock.patch.object(client, "_list_page", return_value={
+            "galleries": [], "nextCursor": "next:1", "prevCursor": "prev:1", "totalText": "",
+        }) as mocked:
+            result = client.popular()
+        mocked.assert_called_once_with("/popular", {})
+        self.assertIsNone(result["nextCursor"])
+        self.assertIsNone(result["prevCursor"])
+
+    def test_fetch_falls_back_to_direct_and_disables_refused_proxy(self):
+        import requests
+
+        client = EhClient(proxy_host="127.0.0.1", proxy_port=1)
+        sentinel = object()
+        seen_sessions = []
+
+        def fake_once(session, url, headers, timeout, total_timeout):
+            seen_sessions.append(session)
+            if session.proxies:
+                raise requests.exceptions.ProxyError("connection refused")
+            return sentinel
+
+        with unittest.mock.patch.object(client, "_fetch_once", side_effect=fake_once), \
+             unittest.mock.patch("time.sleep"):
+            result = client._fetch("https://e-hentai.org/popular")
+
+        self.assertIs(result, sentinel)
+        self.assertTrue(client._proxy_refused)
+        # First attempt went through proxy, second through a direct session.
+        self.assertTrue(seen_sessions[0].proxies)
+        self.assertFalse(seen_sessions[1].proxies)
+        # Later requests skip the dead proxy entirely.
+        with unittest.mock.patch.object(client, "_fetch_once", side_effect=fake_once):
+            client._fetch("https://e-hentai.org/popular")
+        self.assertFalse(seen_sessions[-1].proxies)
+
+    def test_fetch_once_aborts_on_total_timeout(self):
+        import requests
+        from types import SimpleNamespace
+
+        client = EhClient(proxy_host="")
+
+        class SlowResponse:
+            headers = {}
+            encoding = "utf-8"
+            status_code = 200
+            url = "https://e-hentai.org/popular"
+
+            def iter_content(self, chunk_size=65536):
+                yield b"a"
+                yield b"b"
+
+            def close(self):
+                pass
+
+        session = requests.Session()
+        with unittest.mock.patch.object(session, "get", return_value=SlowResponse()), \
+             unittest.mock.patch("eh_client.time.monotonic", side_effect=[0.0, 1.0, 30.0]):
+            with self.assertRaises(requests.ReadTimeout):
+                client._fetch_once(session, "https://e-hentai.org/popular", {}, (1, 2), 20.0)
+
+    def test_thumbnail_uses_dedicated_pool_and_fetches_bytes(self):
+        from types import SimpleNamespace
+
+        client = EhClient(proxy_host="")
+        fake_response = SimpleNamespace(
+            status_code=200, content=b"webpbytes",
+            headers={"Content-Type": "image/webp"},
+        )
+        with unittest.mock.patch.object(client, "_fetch", return_value=fake_response) as mocked:
+            result = client.thumbnail("https://ehgt.org/w/02/1/abc.webp")
+        self.assertEqual(result["content"], b"webpbytes")
+        self.assertEqual(mocked.call_args.kwargs["kind"], "thumb")
+
+
 if __name__ == "__main__":
     unittest.main()
