@@ -2,57 +2,53 @@
 
 [![CI](https://github.com/flyingrtx2333/ehentaiDownloader/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/flyingrtx2333/ehentaiDownloader/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/flyingrtx2333/ehentaiDownloader)](https://github.com/flyingrtx2333/ehentaiDownloader/releases)
-[![Stars](https://img.shields.io/github/stars/flyingrtx2333/ehentaiDownloader?style=flat)](https://github.com/flyingrtx2333/ehentaiDownloader/stargazers)
-[![License](https://img.shields.io/github/license/flyingrtx2333/ehentaiDownloader)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-blue)](#安装)
-[![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri&logoColor=white)](https://tauri.app)
-[![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org)
+[![License](https://img.shields.io/github/license/flyingrtx2333/ehentaiDownloader)](LICENSE)
 
-漫画浏览、阅读与下载桌面工具。`v0.3.0` 提供 Windows 安装包和 macOS 磁盘映像（Apple 芯片 / Intel）。桌面端采用 **Tauri v2 + React + TypeScript**，macOS 界面适配 **Liquid Glass（液态玻璃）** 视觉规范，底层复用同一套 Python 下载与浏览引擎。
+漫画浏览、在线阅读与下载桌面工具，支持 E-Hentai 与 ExHentai。采用 **Tauri v2 + React + Python** 构建，安装包已内置 Python 引擎，无需额外配置环境。
 
 ## 界面预览
 
-macOS Liquid Glass 界面（首页推荐加载中的骨架屏视图；为避免展示敏感内容，预览图不包含封面）：
+macOS Liquid Glass 界面（图示为浅色外观，支持深色与跟随系统）：
 
-![Manga Desk macOS 界面](docs/images/manga-desk-macos.png)
+![探索画廊与搜索历史标签](docs/images/browse.png)
 
-> Windows 端共用同一套界面逻辑与样式，暂未单独提供截图。
+![下载队列与 PDF 工具](docs/images/downloads.png)
 
 ## 安装
 
-从 [Releases](https://github.com/flyingrtx2333/ehentaiDownloader/releases) 选择系统对应的文件：
+从 [Releases](https://github.com/flyingrtx2333/ehentaiDownloader/releases) 下载对应系统的安装包：
 
-- Windows：`*_windows_x64-setup.exe`
-- Apple 芯片 Mac：`*_macos_arm64.dmg`
-- Intel Mac：`*_macos_x86_64.dmg`
+- **Windows x64**：`Manga.Desk_*_windows_x64-setup.exe`
+- **macOS（Apple 芯片）**：`Manga.Desk_*_macos_arm64.dmg`
+- **macOS（Intel）**：`Manga.Desk_*_macos_x86_64.dmg`
 
-安装包均内置 Python 下载引擎，使用时无需单独安装 Python。macOS 包已做 ad-hoc 临时签名但未进行 Apple 公证，首次打开若被系统拦截，可在 **系统设置 → 隐私与安全性** 中允许打开。
+macOS 安装包使用 ad-hoc 签名、未经过 Apple 公证。首次打开若被系统拦截，请在 **系统设置 → 隐私与安全性** 中点击「仍要打开」，或在终端执行 `xattr -cr "/Applications/Manga Desk.app"`。
 
 ## 功能
 
-- **macOS Liquid Glass 界面**：悬浮可折叠玻璃边栏、悬浮胶囊工具栏、叠加式原生标题栏与红绿灯、浅色 / 深色 / 跟随系统外观，支持系统“降低透明度”和“减弱动态效果”无障碍设置；在 macOS 26+ 使用原生 `NSGlassEffectView`，macOS 15 及更早版本自动回退到 `Sidebar` vibrancy。
-- **首页推荐、筛选与搜索**：打开应用自动加载 **热门推荐**（`/popular`），顶栏一键切换 `推荐 / 最新 / 收藏夹`；常驻单行分类与收藏夹 `0–9` 快捷筛选条，搜索框独立负责关键词/标签搜索，支持最低评分筛选与游标翻页。
-- **封面代理与骨架屏加载**：开启应用内代理后，封面缩略图自动经由 Python 引擎代拉（复用连接池与 Session、并发受控、域名白名单校验），下载结果写入本地缓存并通过 `thumb://` 协议直接提供给界面；首屏优先加载、离屏封面接近视口才请求，热门推荐列表带 5 分钟内存缓存。列表、封面、详情弹层与阅读器均配备 GPU 加速骨架屏扫光动画与淡入动效，网络异常时提供明确占位提示与重试入口。
-- **画廊详情与阅读器**：封面氛围背景详情弹层，展示页数、评分、语言、文件大小、标签与页面预览；全屏阅读器配备自动隐藏悬浮玻璃 HUD、适应宽度/完整适应切换、键盘 `← / →` 与两侧点击翻页、`Esc` 退出。
-- **下载队列与 PDF 工具**：支持粘贴画廊或单页链接创建下载任务、自定义目录名、完成后自动生成 PDF、任务状态筛选与右侧按需展开的检查器（SVG 圆环进度、统计与活动日志）；支持将本地图片文件夹按自然顺序合并为 PDF。
-- **会话持久化**：点击已完成任务可在系统文件管理器中打开输出目录（PDF 会定位到具体文件）；任务状态与最近 200 条活动日志保存在应用数据目录的 `session.json`，重启自动恢复。
+- **探索、筛选与搜索历史**：默认展示热门推荐，支持推荐 / 最新 / 收藏夹切换、分类与最低评分筛选，以及关键词和标签语法搜索。搜索历史自动保留最近 **20 条**，点击标签即可填入搜索框（方便继续追加或组合标签），支持单条删除与一键清空，重启应用后仍然保留。
+- **快速稳定的加载体验**：应用启动即后台预热引擎，热门列表缓存秒开并在后台静默刷新；封面优先由 WebView 直连加载，失败时自动回退到 Python 代理下载并写入本地缓存；请求带总超时、自动重试和代理不可用自动回退直连机制，异常时可直接重试，不会无限卡在加载中。
+- **账号登录与收藏夹**：内置应用内登录窗口，登录成功后自动同步凭证，无需手动复制 Cookie；支持 `e-hentai` / `ex-hentai` 站点切换和 `0–9` 号收藏夹浏览。凭证仅保存在本机，不会上传到第三方。
+- **详情弹层与阅读器**：展示评分、语言、页数、标签和页面预览，支持一键下载或在线阅读；阅读器配备悬浮控制栏、键盘 `← / →` 与两侧点击翻页、适应宽度 / 完整适应切换。
+- **下载队列与 PDF 工具**：粘贴画廊或页面链接即可下载，支持自定义文件夹名称与完成后自动生成 PDF；可将本地图片文件夹按自然顺序合并为 PDF。任务进度、历史和活动日志自动保存，重启恢复。
+
+## 网络与代理
+
+默认直连即可使用。如果你的网络访问站点或封面 CDN 较慢，可在 **偏好设置 → 网络与代理** 中开启「启用代理」（默认 `127.0.0.1:7890`，端口按本地代理软件实际填写）；关闭开关即切回直连并保留已填地址。开启代理后若本地代理端口未连通，引擎会自动回退直连。
 
 ## 从源码运行
 
-需要 Node.js 20+、Rust（stable）和 Python 3.10+。macOS 可使用 `brew install node python@3.12` 与 [rustup](https://rustup.rs/) 安装工具链。
+环境要求：Python 3.10+、Node.js 20+、Rust stable。
 
-在仓库根目录准备 Python 依赖：
+在仓库根目录准备 Python 环境（Windows 用 `py -3.12 -m venv .venv` 并将解释器路径换为 `.venv\Scripts\python.exe`）：
 
 ```bash
-python3.12 -m venv .venv
+python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-Windows 使用 `py -3.12 -m venv .venv`，再用 `.venv\Scripts\python.exe -m pip install -r requirements.txt`。
-
-启动桌面开发环境：
+启动桌面开发环境（macOS / Windows 共用 `desktop/src/DesktopApp.tsx`，平台入口分别在 `desktop/src/mac/` 与 `desktop/src/windows/`）：
 
 ```bash
 cd desktop
@@ -60,52 +56,34 @@ npm install
 npm run tauri dev
 ```
 
-桌面前端按运行系统自动加载 `desktop/src/mac/` 或 `desktop/src/windows/`，共用 `desktop/src/DesktopApp.tsx` 与 `desktop/src/styles/base.css`。搜索、推荐、缩略图代理、详情、阅读器与收藏夹由 `eh_client.py` 与 `library_service.py` 提供，通过 `desktop_api.py` 的常驻 worker JSON-lines 协议通信。开发时可通过 `MANGA_DESK_PYTHON` 指定 Python 解释器（默认优先根目录 `.venv`）。
+开发时如需指定 Python 解释器，可设置环境变量 `MANGA_DESK_PYTHON`。旧版 Tk 界面仍可用 `python ui.py` 启动（仅作遗留备用）。
 
-旧版 Tk 界面仍保留作备用（已标记为遗留）：
+## 测试与发布构建
 
-```bash
-python ui.py
-```
-
-## 测试
+运行测试：
 
 ```bash
-python -m unittest discover -s tests        # Python 引擎、解析与协议测试
-cd desktop && npm run build                 # 前端 TypeScript 检查与构建
-cd desktop/src-tauri && cargo test          # Rust 壳单元测试
+.venv/bin/python -m unittest discover -s tests   # Python 测试（Windows: .venv\Scripts\python.exe -m unittest discover -s tests）
+cd desktop && npm run build                      # TypeScript 检查与前端构建
+cd desktop/src-tauri && cargo test               # Rust 壳测试
 ```
 
-推送或提交 PR 时 `.github/workflows/ci.yml` 会自动运行以上三项检查。
+推送到 `main` 或提交 PR 会触发 CI 自动运行上述测试。
 
-## 发布构建
-
-在目标系统安装 PyInstaller 后，先构建内置 Python 引擎：
+打包发布版前先用 PyInstaller 构建内置引擎（`--onedir` 模式，产物位于 `desktop/src-tauri/python-engine/manga-engine/`）：
 
 ```bash
-python -m pip install -r requirements.txt "pyinstaller>=6,<7"
-python desktop/scripts/build_engine.py
+.venv/bin/python -m pip install "pyinstaller>=6,<7"
+.venv/bin/python desktop/scripts/build_engine.py
 ```
 
-- **Windows**：在 `desktop/` 运行 `npx tauri build --config src-tauri/tauri.windows.conf.json`。
-- **macOS**：在 `desktop/` 运行 `npx tauri build --config src-tauri/tauri.macos.conf.json`，然后从仓库根目录运行 `bash desktop/scripts/package_macos.sh`。
+然后在 `desktop/` 目录执行平台构建：
 
-推送 `v*` 标签会触发 GitHub Actions 自动构建 Windows x64、Apple 芯片与 Intel Mac 三种产物并创建 Release。
+- **Windows**：`npx tauri build --config src-tauri/tauri.windows.conf.json`
+- **macOS**：`npx tauri build --config src-tauri/tauri.macos.conf.json`，再回仓库根目录执行 `bash desktop/scripts/package_macos.sh` 生成 DMG
 
-## 代理配置
-
-在 **偏好设置 → 网络与代理** 中可通过 **启用代理** 开关一键开启或关闭代理（默认主机 `127.0.0.1`、端口 `7890`）。关闭开关会切换为直连模式，同时保留已填写的代理地址，方便随时重新启用。
-
-> 提示：在部分网络环境中，站点列表页 `e-hentai.org` 可直连，但封面 CDN `ehgt.org` 可能会重置直连连接；此时请启动本地代理并在偏好设置中开启 **启用代理**，封面、详情与阅读器均会经由该代理加载。
-
-## 站点与账号
-
-在 **偏好设置 → 站点与账号** 中可切换 `e-hentai` 或 `ex-hentai`。访问 `ex-hentai` 或浏览收藏夹需要登录：点击 **登录账号** 会打开应用内登录窗口，在其中使用 E-Hentai 账号正常登录即可（如遇人机验证，请按页面提示完成），登录成功后窗口会自动关闭并同步登录凭证。应用不会保存账号密码，仅在本机保存登录凭证，不会上传到任何第三方位置。
-
-## Star 趋势
-
-[![Star History Chart](https://api.star-history.com/svg?repos=flyingrtx2333/ehentaiDownloader&type=Date)](https://star-history.com/#flyingrtx2333/ehentaiDownloader&Date)
+推送 `v*` 标签会触发 GitHub Actions 自动构建三平台安装包并创建 Release（要求标签版本号与 `desktop/package.json` 一致）。
 
 ## 开源许可证
 
-本项目基于 [MIT License](LICENSE) 开源。
+基于 [MIT License](LICENSE) 开源。
