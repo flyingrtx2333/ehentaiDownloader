@@ -3,7 +3,7 @@ import unittest
 from eh_client import (
     EhClient, EhError, build_search_params, collect_auth_cookies, extract_image_url,
     format_cookie_header, is_allowed_thumbnail_url, parse_cookie_header,
-    parse_gallery_list, parse_gallery_page, parse_page_links,
+    parse_gallery_list, parse_gallery_page, parse_list_rating, parse_page_links,
 )
 from library_service import LibraryService
 
@@ -18,7 +18,7 @@ LIST_HTML = """
 <tr>
   <td class="gl1c glcat"><div class="cn ct2" onclick="document.location='https://e-hentai.org/doujinshi'">Doujinshi</div></td>
   <td class="gl2c"><div class="glthumb" id="it1001"><div><img src="data:image/gif;base64,AAAA" data-src="https://ehgt.org/t/1.webp" alt="First &amp; Title" /></div>
-    <div><div id="posted_1001">2026-12-17 09:35</div><div>179 pages</div></div></div></td>
+    <div><div id="posted_1001">2026-12-17 09:35</div><div class="ir" style="background-position:-32px -21px;opacity:1"></div><div>179 pages</div></div></div></td>
   <td class="gl3c glname"><a href="https://e-hentai.org/g/1001/abcdef1234/"><div class="glink">First &amp; Title</div>
     <div><div class="gt" title="female:swimsuit">f:swimsuit</div></div></a></td>
   <td class="gl4c glhide"><div><a href="https://e-hentai.org/uploader/tester">tester</a></div><div>179 pages</div></td>
@@ -128,6 +128,8 @@ class ListParserTests(unittest.TestCase):
         self.assertEqual(first["uploader"], "tester")
         self.assertEqual(first["posted"], "2026-12-17 09:35")
         self.assertEqual(first["tags"], ["female:swimsuit"])
+        self.assertEqual(first["rating"], 2.5)
+        self.assertIsNone(result["galleries"][1]["rating"])
         self.assertEqual(result["galleries"][1]["category"], "Western")
         self.assertEqual(result["galleries"][1]["thumbnail"], "https://ehgt.org/t/2.webp")
         self.assertEqual(result["nextCursor"], "next:4380427")
@@ -180,6 +182,24 @@ class ImageUrlTests(unittest.TestCase):
 
 
 class ClientValidationTests(unittest.TestCase):
+    def test_parse_list_rating_decodes_sprite_positions(self):
+        cases = [
+            ("background-position:0px -1px;opacity:0.4", 5.0),
+            ("background-position:0px -21px;opacity:1", 4.5),
+            ("background-position:-16px -1px;opacity:1", 4.0),
+            ("background-position:-32px -21px;opacity:0.53", 2.5),
+            ("background-position:-48px -1px;opacity:0.73", 2.0),
+            ("background-position:-48px -21px;opacity:0.6", 1.5),
+            ("background-position:-64px -21px;opacity:0.4", 0.5),
+            ("background-position:-80px -1px;opacity:1", None),
+        ]
+        for style, expected in cases:
+            with self.subTest(style=style):
+                # style attribute before class attribute must also work
+                tag = f'<div style="{style}" class="ir small"></div>'
+                self.assertEqual(parse_list_rating(tag), expected)
+        self.assertIsNone(parse_list_rating("<div><div>10 pages</div></div>"))
+
     def test_favorites_without_cookie_raises_login_error(self):
         client = EhClient()
         with self.assertRaises(EhError):

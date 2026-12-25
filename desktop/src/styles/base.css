@@ -1239,7 +1239,20 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   transition: opacity 0.2s ease;
 }
 .poster-badge.top-left { top: 8px; left: 8px; }
+.poster-badge.top-right { top: 8px; right: 8px; }
 .poster-badge.bottom-right { bottom: 8px; right: 8px; font-variant-numeric: tabular-nums; }
+
+.rating-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: rgba(24, 20, 10, 0.64);
+  color: #ffd166;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.rating-star-icon { fill: currentColor; }
+.rating-badge.unrated { color: rgba(255, 255, 255, 0.85); font-weight: 500; }
 
 .poster-hover-actions {
   position: absolute;

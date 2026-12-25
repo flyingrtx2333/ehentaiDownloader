@@ -141,8 +141,8 @@ function readBrowseCache(key: string, includeStale = false): BrowseCacheEntry | 
     try {
       const raw = localStorage.getItem(BROWSE_STORAGE_KEY)
       if (raw) {
-        const stored = JSON.parse(raw) as { key?: string; at?: number; data?: GalleryListResult }
-        if (stored.key === key && typeof stored.at === 'number' && stored.data?.galleries) {
+        const stored = JSON.parse(raw) as { v?: number; key?: string; at?: number; data?: GalleryListResult }
+        if (stored.v === 2 && stored.key === key && typeof stored.at === 'number' && stored.data?.galleries) {
           entry = { at: stored.at, data: stored.data }
           browseCache.set(key, entry)
         }
@@ -166,7 +166,7 @@ function writeBrowseCache(key: string, data: GalleryListResult) {
   const entry = { at: Date.now(), data }
   browseCache.set(key, entry)
   try {
-    localStorage.setItem(BROWSE_STORAGE_KEY, JSON.stringify({ key, ...entry }))
+    localStorage.setItem(BROWSE_STORAGE_KEY, JSON.stringify({ v: 2, key, ...entry }))
   } catch { /* ignore quota errors */ }
 }
 
@@ -1735,6 +1735,14 @@ export default function DesktopApp({
                           connection={connection}
                         />
                         <span className="poster-badge top-left">{item.category || 'Gallery'}</span>
+                        {typeof item.rating === 'number' ? (
+                          <span className="poster-badge top-right rating-badge" title={`平均评分 ${item.rating} 星（列表按 0.5 星步进显示，点击查看精确均分）`}>
+                            <Star size={10} className="rating-star-icon" />
+                            {item.rating % 1 === 0 ? item.rating.toFixed(0) : item.rating.toFixed(1)}
+                          </span>
+                        ) : item.rating === null ? (
+                          <span className="poster-badge top-right rating-badge unrated" title="暂无评分">未评分</span>
+                        ) : null}
                         {item.pages > 0 && <span className="poster-badge bottom-right">{item.pages} 页</span>}
                         <div className="poster-hover-actions">
                           <button

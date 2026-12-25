@@ -55,6 +55,7 @@ export interface GalleryItem {
   uploader?: string
   posted?: string
   tags?: string[]
+  rating?: number | null
 }
 
 export interface GalleryListResult {

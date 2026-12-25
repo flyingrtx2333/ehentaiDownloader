@@ -160,6 +160,32 @@ def build_search_params(query: str = "", categories: Optional[list[str]] = None,
     return params
 
 
+def parse_list_rating(row_html: str) -> Optional[float]:
+    """Decode the list-page ``.ir`` star sprite into a 0.5-step star rating.
+
+    The compact list renders rating icons via CSS sprite coordinates:
+    ``x`` is ``0, -16, -32, -48, -64`` for ``5, 4, 3, 2, 1`` star bases and
+    ``y == -21`` shifts down half a star (vs ``y == -1`` for whole stars).
+    ``opacity`` is only a CSS fade style and carries no rating value.  Unrated
+    galleries do not render an ``.ir`` tag and yield ``None``.
+    """
+    for tag in re.findall(r"<[^>]*>", row_html):
+        if not re.search(r'class="[^"]*\bir\b[^"]*"', tag):
+            continue
+        style_match = re.search(r'style="([^"]*)"', tag)
+        if not style_match:
+            continue
+        pos = re.search(r"background-position:\s*(-?\d+)px\s+(-?\d+)px", style_match.group(1))
+        if not pos:
+            continue
+        x, y = int(pos.group(1)), int(pos.group(2))
+        if x <= -80:
+            return None
+        value = (5 + x // 16) - (0.5 if y <= -11 else 0)
+        return max(0.5, min(5.0, round(value * 2) / 2))
+    return None
+
+
 def parse_gallery_rows(html_text: str) -> list[dict[str, Any]]:
     """Parse compact search/favorites rows (``table.itg.gltc``)."""
     table = re.search(r'<table class="itg[^"]*gltc[^"]*">(.*?)</table>', html_text, re.S)
@@ -201,6 +227,7 @@ def parse_gallery_rows(html_text: str) -> list[dict[str, Any]]:
             "uploader": unescape(uploader_match.group(1)).strip() if uploader_match else "",
             "posted": posted_match.group(1).strip() if posted_match else "",
             "tags": tags,
+            "rating": parse_list_rating(row),
         })
     return galleries
 
@@ -234,6 +261,7 @@ def parse_gallery_cards(html_text: str) -> list[dict[str, Any]]:
             "uploader": "",
             "posted": "",
             "tags": [],
+            "rating": parse_list_rating(body),
         })
     return galleries
 
