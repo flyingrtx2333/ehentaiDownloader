@@ -81,11 +81,14 @@ jobs:
           if-no-files-found: error
 
   # Intel hosted runners are scarce and can sit queued until GitHub cancels
-  # them. Treat Intel as best-effort so it never blocks a stable release.
+  # them. Run independently and attach the DMG to the Release if it completes,
+  # so Intel runner availability never delays or blocks the main release.
   macos-intel:
     runs-on: macos-15-intel
     continue-on-error: true
     timeout-minutes: 20
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -110,15 +113,13 @@ jobs:
           npx tauri build --config src-tauri/tauri.macos.conf.json
       - name: Package macOS disk image
         run: bash desktop/scripts/package_macos.sh release-assets
-      - uses: actions/upload-artifact@v4
+      - name: Attach Intel DMG to GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          name: release-macos-intel
-          path: release-assets/*
-          if-no-files-found: error
+          files: release-assets/*
 
   release:
-    needs: [windows, macos-arm, macos-intel]
-    if: ${{ always() && needs.windows.result == 'success' && needs.macos-arm.result == 'success' }}
+    needs: [windows, macos-arm]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -132,14 +133,13 @@ jobs:
         run: |
           test "$(find release-assets -maxdepth 1 -name '*.exe' | wc -l)" -eq 1
           test "$(find release-assets -maxdepth 1 -name '*macos_arm64.dmg' | wc -l)" -eq 1
-          test "$(find release-assets -maxdepth 1 -name '*.dmg' | wc -l)" -ge 1
           ls -lh release-assets
       - uses: softprops/action-gh-release@v2
         with:
           name: Manga Desk ${{ github.ref_name }}
           generate_release_notes: true
           body: |
-            Choose the Windows x64 installer or macOS DMG for your computer. Each package includes the Python download engine. (If the Intel DMG is not listed, GitHub's Intel build runner was unavailable at publish time.)
+            Choose the Windows x64 installer or macOS Apple Silicon DMG for your computer. Each package includes the Python download engine. (The macOS Intel DMG is built separately and will be attached automatically once its runner completes.)
 
             The macOS builds are not yet Apple notarized. If macOS blocks the first launch, allow Manga Desk in System Settings → Privacy & Security.
           files: release-assets/*
