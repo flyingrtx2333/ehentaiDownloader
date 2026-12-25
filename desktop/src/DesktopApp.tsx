@@ -1509,37 +1509,41 @@ export default function DesktopApp({
                 </div>
               </form>
 
-              {searchHistory.length > 0 && (
-                <div className="search-history-row">
-                  <span className="search-history-label" title="最近搜索标签：点击填充到搜索框，可继续组合修改后搜索">
-                    <Clock3 size={12} />历史
-                  </span>
-                  <div className="search-history-list" role="group" aria-label="搜索历史标签">
-                    {searchHistory.map((item) => (
-                      <div key={item} className={`search-history-chip${query.trim() === item ? ' is-filled' : ''}`}>
-                        <button
-                          type="button"
-                          className="search-history-fill"
-                          onClick={() => fillSearchFromHistory(item)}
-                          title={`填充到搜索框：${item}`}
-                        >
-                          {item}
-                        </button>
-                        <button
-                          type="button"
-                          className="search-history-remove"
-                          onClick={() => removeSearchHistoryItem(item)}
-                          aria-label={`删除历史标签 ${item}`}
-                          title="删除这条历史"
-                        >
-                          <X size={11} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  <button type="button" className="search-history-clear" onClick={clearSearchHistory} title="清空全部搜索历史">清空</button>
-                </div>
-              )}
+              <div className="search-history-row">
+                <span className="search-history-label" title="最近搜索标签：点击填充到搜索框，可继续组合修改后搜索">
+                  <Clock3 size={12} />历史
+                </span>
+                {searchHistory.length === 0 ? (
+                  <span className="search-history-empty">暂无搜索历史，搜索一次后会自动保留在这里；点击标签即可填入搜索框</span>
+                ) : (
+                  <>
+                    <div className="search-history-list" role="group" aria-label="搜索历史标签">
+                      {searchHistory.map((item) => (
+                        <div key={item} className={`search-history-chip${query.trim() === item ? ' is-filled' : ''}`}>
+                          <button
+                            type="button"
+                            className="search-history-fill"
+                            onClick={() => fillSearchFromHistory(item)}
+                            title={`填充到搜索框：${item}`}
+                          >
+                            {item}
+                          </button>
+                          <button
+                            type="button"
+                            className="search-history-remove"
+                            onClick={() => removeSearchHistoryItem(item)}
+                            aria-label={`删除历史标签 ${item}`}
+                            title="删除这条历史"
+                          >
+                            <X size={11} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    <button type="button" className="search-history-clear" onClick={clearSearchHistory} title="清空全部搜索历史">清空</button>
+                  </>
+                )}
+              </div>
 
               {/* Inline Category / Favorite Folder Filter Strip */}
               {(browseTab !== 'favorites' || activeQuery) ? (

@@ -965,6 +965,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   color: var(--text-tertiary);
   user-select: none;
 }
+.search-history-empty {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  user-select: none;
+}
 .search-history-list {
   flex: 1;
   min-width: 0;
