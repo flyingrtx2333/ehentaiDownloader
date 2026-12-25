@@ -441,6 +441,25 @@ function readThemeMode(): ThemeMode {
   return 'system'
 }
 
+const SEARCH_HISTORY_KEY = 'manga-desk.search-history'
+const SEARCH_HISTORY_LIMIT = 20
+
+function readSearchHistory(): string[] {
+  try {
+    const raw = localStorage.getItem(SEARCH_HISTORY_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).slice(0, SEARCH_HISTORY_LIMIT)
+  } catch {
+    return []
+  }
+}
+
+function saveSearchHistory(items: string[]) {
+  try { localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(items)) } catch { /* ignore storage errors */ }
+}
+
 export default function DesktopApp({
   defaultSavePath,
   shellClassName,
@@ -487,6 +506,7 @@ export default function DesktopApp({
   const [browseTab, setBrowseTab] = useState<BrowseTab>('popular')
   const [query, setQuery] = useState('')
   const [activeQuery, setActiveQuery] = useState('')
+  const [searchHistory, setSearchHistory] = useState<string[]>(readSearchHistory)
   const [selectedCategory, setSelectedCategory] = useState('')
   const [minRating, setMinRating] = useState('0')
   const [favcat, setFavcat] = useState('0')
@@ -512,6 +532,7 @@ export default function DesktopApp({
 
   const browseRequest = useRef(0)
   const browseBootstrapped = useRef(false)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
   const detailRequest = useRef(0)
   const readerRequest = useRef(0)
   const hudTimer = useRef<number | null>(null)
@@ -1020,6 +1041,7 @@ export default function DesktopApp({
     event.preventDefault()
     const trimmed = query.trim()
     setActiveQuery(trimmed)
+    if (trimmed) recordSearchHistory(trimmed)
     if (!trimmed && browseTab === 'favorites') {
       void loadBrowse({ tab: 'favorites', q: '', cursor: null, stack: [null], index: 0 })
       return
@@ -1027,6 +1049,36 @@ export default function DesktopApp({
     const targetTab: BrowseTab = trimmed ? 'latest' : (browseTab === 'popular' ? 'popular' : 'latest')
     if (trimmed && browseTab !== 'latest') setBrowseTab('latest')
     void loadBrowse({ tab: targetTab, q: trimmed, cursor: null, stack: [null], index: 0 })
+  }
+
+  function recordSearchHistory(term: string) {
+    setSearchHistory((current) => {
+      const next = [term, ...current.filter((item) => item.toLowerCase() !== term.toLowerCase())].slice(0, SEARCH_HISTORY_LIMIT)
+      saveSearchHistory(next)
+      return next
+    })
+  }
+
+  function fillSearchFromHistory(term: string) {
+    setQuery(term)
+    searchInputRef.current?.focus()
+    requestAnimationFrame(() => {
+      const input = searchInputRef.current
+      if (input) input.setSelectionRange(input.value.length, input.value.length)
+    })
+  }
+
+  function removeSearchHistoryItem(term: string) {
+    setSearchHistory((current) => {
+      const next = current.filter((item) => item !== term)
+      saveSearchHistory(next)
+      return next
+    })
+  }
+
+  function clearSearchHistory() {
+    setSearchHistory([])
+    saveSearchHistory([])
   }
 
   function clearSearch() {
@@ -1426,6 +1478,7 @@ export default function DesktopApp({
                 <div className="search-capsule">
                   <Search size={16} className="search-leading-icon" />
                   <input
+                    ref={searchInputRef}
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder="搜索标题或标签，如 language:chinese female:swimsuit"
@@ -1455,6 +1508,38 @@ export default function DesktopApp({
                   </button>
                 </div>
               </form>
+
+              {searchHistory.length > 0 && (
+                <div className="search-history-row">
+                  <span className="search-history-label" title="最近搜索标签：点击填充到搜索框，可继续组合修改后搜索">
+                    <Clock3 size={12} />历史
+                  </span>
+                  <div className="search-history-list" role="group" aria-label="搜索历史标签">
+                    {searchHistory.map((item) => (
+                      <div key={item} className={`search-history-chip${query.trim() === item ? ' is-filled' : ''}`}>
+                        <button
+                          type="button"
+                          className="search-history-fill"
+                          onClick={() => fillSearchFromHistory(item)}
+                          title={`填充到搜索框：${item}`}
+                        >
+                          {item}
+                        </button>
+                        <button
+                          type="button"
+                          className="search-history-remove"
+                          onClick={() => removeSearchHistoryItem(item)}
+                          aria-label={`删除历史标签 ${item}`}
+                          title="删除这条历史"
+                        >
+                          <X size={11} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <button type="button" className="search-history-clear" onClick={clearSearchHistory} title="清空全部搜索历史">清空</button>
+                </div>
+              )}
 
               {/* Inline Category / Favorite Folder Filter Strip */}
               {(browseTab !== 'favorites' || activeQuery) ? (

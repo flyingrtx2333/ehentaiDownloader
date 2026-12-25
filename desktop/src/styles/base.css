@@ -948,6 +948,104 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
+/* Search History Tags */
+.search-history-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-top: -4px;
+}
+.search-history-label {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  user-select: none;
+}
+.search-history-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 1px 4px;
+}
+.search-history-list::-webkit-scrollbar { display: none; }
+.search-history-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 27px;
+  padding-left: 11px;
+  padding-right: 5px;
+  gap: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--bg-pill);
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+.search-history-chip:hover {
+  background: var(--bg-pill-hover);
+  border-color: var(--border-strong);
+}
+.search-history-chip.is-filled {
+  background: var(--bg-pill-active);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.search-history-fill {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.search-history-chip.is-filled .search-history-fill {
+  color: var(--accent-text);
+}
+.search-history-remove {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  opacity: 0.7;
+  transition: opacity 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+.search-history-remove:hover {
+  opacity: 1;
+  background: var(--bg-pill-hover);
+  color: var(--text-primary);
+}
+.search-history-clear {
+  flex: none;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  padding: 2px 6px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.search-history-clear:hover {
+  background: var(--bg-pill-hover);
+  color: var(--text-primary);
+}
+
 .feed-header {
   display: flex;
   align-items: center;
